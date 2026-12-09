@@ -1,0 +1,115 @@
+name: Unassign Stale Issues (7-Day Expiry)
+
+on:
+  schedule:
+    - cron: '0 0 * * *'
+  workflow_dispatch:
+
+permissions:
+  issues: write
+  pull-requests: read
+
+jobs:
+  check-expired-assignments:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Unassign issues with no PR after 7 days
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+            const now = Date.now();
+
+            const openIssues = await github.paginate(github.rest.issues.listForRepo, {
+              owner,
+              repo,
+              state: "open",
+              per_page: 100,
+            });
+
+            const assignedIssues = openIssues.filter(
+              (issue) => !issue.pull_request && issue.assignees && issue.assignees.length > 0
+            );
+
+            if (assignedIssues.length === 0) {
+              core.info("No open assigned issues found.");
+              return;
+            }
+
+            const openPRs = await github.paginate(github.rest.pulls.list, {
+              owner,
+              repo,
+              state: "open",
+              per_page: 100,
+            });
+
+            for (const issue of assignedIssues) {
+              const issueRefRegex = new RegExp(`(^|[^\\w])#${issue.number}(?!\\d)`, "i");
+              const hasOpenPRInText = openPRs.some(
+                (pr) =>
+                  issueRefRegex.test(pr.title || "") ||
+                  issueRefRegex.test(pr.body || "")
+              );
+
+              if (hasOpenPRInText) {
+                core.info(`Skipping #${issue.number}: referenced by an open PR.`);
+                continue;
+              }
+
+              const timeline = await github.paginate(
+                github.rest.issues.listEventsForTimeline,
+                {
+                  owner,
+                  repo,
+                  issue_number: issue.number,
+                  per_page: 100,
+                }
+              );
+
+              const hasCrossReferencedOpenPR = timeline.some(
+                (ev) =>
+                  ev.event === "cross-referenced" &&
+                  ev.source?.issue?.pull_request &&
+                  ev.source?.issue?.state === "open"
+              );
+
+              if (hasCrossReferencedOpenPR) {
+                core.info(`Skipping #${issue.number}: cross-referenced by an open PR.`);
+                continue;
+              }
+
+              const assignedEvents = timeline
+                .filter((ev) => ev.event === "assigned" && ev.created_at)
+                .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+
+              const lastAssignedAt = assignedEvents.length > 0
+                ? new Date(assignedEvents[0].created_at).getTime()
+                : new Date(issue.updated_at).getTime();
+
+              if (now - lastAssignedAt < SEVEN_DAYS_MS) {
+                continue;
+              }
+
+              const assignees = issue.assignees.map((a) => a.login);
+              await github.rest.issues.removeAssignees({
+                owner,
+                repo,
+                issue_number: issue.number,
+                assignees,
+              });
+
+              const mentions = assignees.map((a) => `@${a}`).join(", ");
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: issue.number,
+                body: [
+                  `${mentions} **7 days** have passed since this issue was assigned without a Pull Request being raised, so you have been unassigned.`,
+                  "",
+                  `This issue is now open for other contributors. If you are ready to submit a PR, you may comment \`/assign\` again to reclaim it.`,
+                ].join("\n"),
+              });
+
+              core.info(`Unassigned ${assignees.join(", ")} from #${issue.number} after 7 days.`);
+            }

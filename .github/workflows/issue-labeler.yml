@@ -1,0 +1,93 @@
+name: Issue Auto-Labeler
+
+on:
+  issues:
+    types: [opened, edited, labeled]
+
+permissions:
+  issues: write
+
+jobs:
+  auto-label-issue:
+    if: ${{ github.event.sender.type != 'Bot' }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Assign category and starter labels to issue
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const issue = context.payload.issue;
+            const action = context.payload.action;
+            const title = (issue.title || "").trim();
+            const body = issue.body || "";
+            const text = `${title}\n${body}`.toLowerCase();
+
+            const { data: currentLabelsData } = await github.rest.issues.listLabelsOnIssue({
+              owner,
+              repo,
+              issue_number: issue.number,
+            });
+            const currentLabels = new Set(currentLabelsData.map((l) => l.name));
+            const labelsToAdd = new Set();
+
+            const DIFFICULTY_LABELS = ["level 1", "level 2", "level 3"];
+            const hasDifficulty = DIFFICULTY_LABELS.some((l) => currentLabels.has(l));
+
+            if (action === "opened" || action === "edited") {
+              // 1. Respect checked difficulty level checkboxes from issue templates
+              if (!hasDifficulty) {
+                for (const level of DIFFICULTY_LABELS) {
+                  const checkboxRegex = new RegExp(`-\\s*\\[x\\]\\s*\\\`?${level}\\\`?`, "i");
+                  if (checkboxRegex.test(body)) {
+                    labelsToAdd.add(level);
+                    break;
+                  }
+                }
+              }
+
+              // 2. Type labels: bug / enhancement / documentation
+              if (/^bug[:\s]/i.test(title) || /\b(steps to reproduce|stack trace|crash|broken|doesn't work|does not work|error|exception)\b/i.test(text)) {
+                labelsToAdd.add("bug");
+              }
+
+              if (/^feat[:\s]/i.test(title) || /\b(feature request|enhancement|add support|would like|new feature|implement)\b/i.test(text)) {
+                labelsToAdd.add("enhancement");
+              }
+
+              if (/^docs[:\s]/i.test(title) || /\b(readme|contributing|documentation|typo|docs)\b/i.test(text)) {
+                labelsToAdd.add("documentation");
+              }
+
+              // 3. Area labels aligned with SmartForms modules
+              if (/\b(vitest|unit test|test case|__tests__|test-forms)\b/i.test(text)) {
+                labelsToAdd.add("testing");
+              }
+
+              if (/\b(popup|options|onboarding|suggestion chip|save dialog|dark mode|css|ui)\b/i.test(text)) {
+                labelsToAdd.add("ui");
+              }
+
+              if (/\b(taxonomy|classifier|alias|sensitive|field-detector|autofill)\b/i.test(text)) {
+                labelsToAdd.add("classification");
+              }
+            }
+
+            // 4. Automatically pair 'level 1' with 'good first issue'
+            if (currentLabels.has("level 1") || labelsToAdd.has("level 1")) {
+              labelsToAdd.add("good first issue");
+            }
+
+            const finalToAdd = [...labelsToAdd].filter((l) => !currentLabels.has(l));
+            if (finalToAdd.length > 0) {
+              await github.rest.issues.addLabels({
+                owner,
+                repo,
+                issue_number: issue.number,
+                labels: finalToAdd,
+              });
+              core.info(`Added labels to issue #${issue.number}: ${finalToAdd.join(", ")}`);
+            } else {
+              core.info("No new labels to add.");
+            }

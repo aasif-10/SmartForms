@@ -40,9 +40,6 @@ jobs:
       - name: Lint
         run: npm run lint
 
-      - name: Run tests
-        run: npm run test
-
       - name: Build extension
         run: npm run build
 
@@ -69,11 +66,21 @@ jobs:
           console.log("All expected extension bundle artifacts verified.");
           EOF
 
+      - name: Run unit tests with coverage
+        run: npm run test:coverage
+
       - name: Upload extension build artifact
         uses: actions/upload-artifact@v4
         with:
           name: smartforms-extension-dist
           path: dist/
+          retention-days: 7
+
+      - name: Upload coverage report artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vitest-coverage
+          path: coverage/
           retention-days: 7
 
   privacy-and-manifest:
@@ -91,6 +98,15 @@ jobs:
             --include='*.ts' \
             --include='*.tsx'; then
             echo "Error: External network APIs are prohibited by SmartForms privacy rules."
+            exit 1
+          fi
+
+      - name: Enforce Trusted Types safety in content scripts
+        run: |
+          if grep -rnE '\.(innerHTML|outerHTML)\b|document\.write\s*\(' src/content \
+            --include='*.ts' \
+            --include='*.tsx'; then
+            echo "Error: innerHTML/outerHTML/document.write are prohibited in src/content/ for Trusted Types compatibility."
             exit 1
           fi
 

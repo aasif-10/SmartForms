@@ -1,0 +1,127 @@
+name: PR Welcome & Assignment Check
+
+on:
+  pull_request_target:
+    types: [opened, edited, reopened]
+
+permissions:
+  pull-requests: write
+  issues: read
+
+jobs:
+  welcome-and-verify-assignment:
+    if: ${{ github.event.sender.type != 'Bot' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Welcome contributor and check issue assignment
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const pr = context.payload.pull_request;
+            const author = pr.user.login;
+            const marker = "<!-- smartforms-pr-bot -->";
+
+            let isMaintainer = false;
+            try {
+              const { data: perm } = await github.rest.repos.getCollaboratorPermissionLevel({
+                owner,
+                repo,
+                username: author,
+              });
+              isMaintainer = ["admin", "maintain", "write"].includes(perm.permission);
+            } catch {
+              isMaintainer = false;
+            }
+
+            // Check if this is the contributor's first PR in this repo
+            let isFirstPR = false;
+            try {
+              const { data: search } = await github.rest.search.issuesAndPullRequests({
+                q: `repo:${owner}/${repo} is:pr author:${author}`,
+                per_page: 2,
+              });
+              isFirstPR = search.total_count <= 1;
+            } catch {
+              isFirstPR = false;
+            }
+
+            // Parse linked issue numbers (Closes #12, Fixes #12, Resolves #12)
+            const body = pr.body || "";
+            const matches = [...body.matchAll(/(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)/gi)];
+            const linkedNumbers = [...new Set(matches.map((m) => Number(m[1])))];
+
+            const warnings = [];
+            if (!isMaintainer) {
+              if (linkedNumbers.length === 0) {
+                warnings.push(
+                  "- **Missing linked issue:** Contributors must first get assigned to an issue by commenting `/assign` before raising a PR, and reference it in the PR description (e.g., `Closes #12`)."
+                );
+              } else {
+                for (const num of linkedNumbers) {
+                  try {
+                    const { data: issue } = await github.rest.issues.get({
+                      owner,
+                      repo,
+                      issue_number: num,
+                    });
+                    const assignees = (issue.assignees || []).map((a) => a.login.toLowerCase());
+                    if (!assignees.includes(author.toLowerCase())) {
+                      warnings.push(
+                        `- **Issue #${num} is not assigned to @${author}:** Contributors must first get assigned by commenting \`/assign\` on issue #${num} before raising a PR.`
+                      );
+                    }
+                  } catch {
+                    warnings.push(`- Could not verify linked issue #${num}.`);
+                  }
+                }
+              }
+            }
+
+            const lines = [marker];
+            if (isFirstPR) {
+              lines.push(`Welcome to **SmartForms**, @${author}! Thank you for your first pull request.`);
+            } else {
+              lines.push(`Thanks for your pull request, @${author}!`);
+            }
+
+            lines.push("");
+            if (warnings.length > 0) {
+              lines.push("### Action Needed Before Review");
+              lines.push(...warnings);
+              lines.push("");
+            } else {
+              lines.push("Issue assignment check passed.");
+              lines.push("");
+            }
+
+            lines.push(
+              "- Make sure `npm run check` (`typecheck`, `lint`, `test`, `build`) passes and follow [CONTRIBUTING.md](CONTRIBUTING.md).",
+              "- **Maintainers / Mentors (WOCS 2026):** Apply the `wocs` label and **exactly one** difficulty label (`level 1`, `level 2`, or `level 3`) before merging."
+            );
+
+            const commentBody = lines.join("\n");
+
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner,
+              repo,
+              issue_number: pr.number,
+              per_page: 100,
+            });
+            const existing = comments.find((c) => (c.body || "").includes(marker));
+
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner,
+                repo,
+                comment_id: existing.id,
+                body: commentBody,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: pr.number,
+                body: commentBody,
+              });
+            }
