@@ -21,6 +21,7 @@
       "@content/*": ["./src/content/*"],
       "@popup/*": ["./src/popup/*"],
       "@options/*": ["./src/options/*"],
+      "@onboarding/*": ["./src/onboarding/*"],
       "@background/*": ["./src/background/*"]
     },
     "baseUrl": "."

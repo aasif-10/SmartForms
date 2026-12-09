@@ -93,7 +93,7 @@ function renderSimpleSaveDialog(
   const entry = FIELD_TAXONOMY.find((e) => e.key === classification.field);
   const label = entry?.label ?? classification.field;
 
-  dialog.innerHTML = '';
+  dialog.replaceChildren();
 
   const titleDiv = document.createElement('div');
   titleDiv.className = 'sf-save-title';
@@ -180,7 +180,7 @@ function renderDisambiguationDialog(
 
   let selectedField: SemanticField | null = candidateFields[0] ?? null;
 
-  dialog.innerHTML = '';
+  dialog.replaceChildren();
 
   const disambigDiv = document.createElement('div');
   disambigDiv.className = 'sf-disambig';

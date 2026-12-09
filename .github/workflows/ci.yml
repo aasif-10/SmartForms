@@ -40,9 +40,6 @@ jobs:
       - name: Lint
         run: npm run lint
 
-      - name: Run tests
-        run: npm run test
-
       - name: Build extension
         run: npm run build
 
@@ -69,11 +66,21 @@ jobs:
           console.log("All expected extension bundle artifacts verified.");
           EOF
 
+      - name: Run unit tests with coverage
+        run: npm run test:coverage
+
       - name: Upload extension build artifact
         uses: actions/upload-artifact@v4
         with:
           name: smartforms-extension-dist
           path: dist/
+          retention-days: 7
+
+      - name: Upload coverage report artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vitest-coverage
+          path: coverage/
           retention-days: 7
 
   privacy-and-manifest:
@@ -94,6 +101,15 @@ jobs:
             exit 1
           fi
 
+      - name: Enforce Trusted Types safety in content scripts
+        run: |
+          if grep -rnE '\.(innerHTML|outerHTML)\b|document\.write\s*\(' src/content \
+            --include='*.ts' \
+            --include='*.tsx'; then
+            echo "Error: innerHTML/outerHTML/document.write are prohibited in src/content/ for Trusted Types compatibility."
+            exit 1
+          fi
+
       - name: Validate Manifest V3 & strict CSP
         run: |
           node <<'EOF'
@@ -110,6 +126,44 @@ jobs:
           }
           console.log("Manifest V3 and CSP validated.");
           EOF
+
+  e2e:
+    name: Extension E2E (Chromium)
+    needs: build-test-lint
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Download built extension
+        uses: actions/download-artifact@v4
+        with:
+          name: smartforms-extension-dist
+          path: dist/
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Run Playwright extension E2E tests
+        run: xvfb-run --auto-servernum npm run test:e2e
+
+      - name: Upload Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: playwright-report/
+          retention-days: 7
 
   security-audit:
     name: Dependency Security Audit

@@ -21,3 +21,6 @@ assignees: ''
 - [ ] `level 1` — Beginner-friendly
 - [ ] `level 2` — Moderate complexity
 - [ ] `level 3` — Complex contributions
+
+---
+> **How to Claim:** Comment `/assign` on this issue to get assigned automatically. Once assigned, you have **7 days** to raise a Pull Request referencing this issue (`Closes #<issue-number>`), or you will be unassigned.

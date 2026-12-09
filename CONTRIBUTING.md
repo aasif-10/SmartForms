@@ -73,10 +73,11 @@ Before setting up the project, ensure you have:
 
 5. **Run verification scripts:**
    ```bash
-   npm run typecheck    # Run tsc --noEmit
-   npm run test         # Run Vitest unit & component tests
-   npm run test:watch   # Watch mode for tests
-   npm run lint         # Run ESLint across src/
+   npm run check         # Run typecheck, lint, test, and build in one command
+   npm run typecheck     # Run tsc --noEmit
+   npm run test          # Run Vitest unit & component tests
+   npm run test:coverage # Run Vitest with coverage report
+   npm run lint          # Run ESLint across src/
    ```
 
 6. **Manual form testing:**
@@ -115,10 +116,10 @@ Issues in this repository use **WOCS labels** to indicate scope and expected com
 
 To avoid duplicate work and keep contributions fair for everyone:
 
-1. **Comment before starting work:** Always leave a comment on the issue requesting assignment (for `level 2` and `level 3` issues, briefly outline your planned approach).
-2. **Wait for approval/assignment:** Do **not** begin implementing or open a pull request until a maintainer or mentor approves your request and assigns the issue to you.
+1. **Claim an issue with `/assign` before raising a PR:** Contributors **must first get assigned** to an open, unassigned issue by commenting `/assign` on the issue (our GitHub bot will assign you automatically). Do **not** open a pull request for an issue until you are assigned to it.
+2. **7-Day PR Deadline:** Once assigned, you have **7 days** to raise a Pull Request referencing the issue (e.g., `Closes #6`). If no PR is raised within 7 days, the bot will automatically unassign you so other contributors can claim the issue.
 3. **Do not work on already-assigned issues:** If an issue is already assigned to another contributor (or already has an active pull request linked to it), please pick a different open issue instead of submitting competing work.
-4. **Stay communicative:** If you get stuck, ask questions in the issue comments or the Discord project forum. If you can no longer complete an assigned issue, leave a comment so maintainers can unassign it and make it available to others.
+4. **Releasing an issue & staying communicative:** If you get stuck, ask questions in the issue comments or the Discord project forum. If you can no longer complete an assigned issue, comment `/unassign` to release it immediately.
 
 ---
 
@@ -126,7 +127,7 @@ To avoid duplicate work and keep contributions fair for everyone:
 
 - **TypeScript Strict Mode:** `tsconfig.json` enforces `"strict": true`. Keep types accurate and avoid introducing `any` (`@typescript-eslint/no-explicit-any` emits warnings).
 - **Unused Variables:** Prefix intentionally unused parameters with `_` (configured via `argsIgnorePattern: '^_'` in `.eslintrc.cjs`).
-- **Path Aliases:** Use consistent imports matching `tsconfig.json`, `vite.config.ts`, and `vitest.config.ts` (`@shared/*`, `@content/*`, `@popup/*`, `@options/*`, `@background/*`), or clean relative imports within a module.
+- **Path Aliases:** Use consistent imports matching `tsconfig.json`, `vite.config.ts`, and `vitest.config.ts` (`@shared/*`, `@content/*`, `@popup/*`, `@options/*`, `@onboarding/*`, `@background/*`), or clean relative imports within a module.
 - **CSS Naming:** Prefix extension page classes with `sf-` (e.g., `sf-popup-header`, `sf-btn-primary`) to stay consistent with existing stylesheets.
 - **Small, Focused Functions:** Keep functions single-purpose with shallow nesting, JSDoc comments on exported functions/interfaces, and concise comments explaining *why* non-obvious logic exists.
 - **Commit Messages:** Use clear, descriptive commit messages with conventional prefixes where appropriate:
@@ -145,16 +146,15 @@ Before submitting any pull request, you must verify your changes locally:
 
 1. **Run the automated suite locally** (mirrors `.github/workflows/ci.yml`):
    ```bash
-   npm run build
-   npm run test
-   npm run lint
+   npm run check
    ```
+   *(This runs `typecheck`, `lint`, `test`, and `build`. You can also run `npm run test:coverage` or `npm run test:e2e` after building.)*
 2. **Run and verify the extension in Chrome:**
    - Load the rebuilt `dist/` folder in `chrome://extensions/`.
    - Test your changes against `test-forms/index.html` (and real forms or Google Forms if applicable).
    - Verify that existing functionality (field detection, autofill chips, save dialogs, popup/options views, and sensitive-field blocking) is **not broken**.
 3. **Add or update tests:** Include unit or component tests in `src/__tests__/` for new logic or bug fixes.
-4. **Document your testing in the PR description:** Clearly list the commands you ran (`npm run build`, `npm run test`, `npm run lint`) and the manual test scenarios you verified in the browser.
+4. **Document your testing in the PR description:** Clearly list the commands you ran (`npm run check`, `npm run test:coverage`, etc.) and the manual test scenarios you verified in the browser.
 
 ---
 
