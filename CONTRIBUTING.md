@@ -106,8 +106,9 @@ Issues in this repository use **WOCS labels** to indicate scope and expected com
 
 ### WOCS PR Evaluation Rules
 
-- Every eligible WOCS PR must carry the `wocs` label and **exactly one** difficulty label (`level 1`, `level 2`, or `level 3`), applied by a maintainer or mentor **before merging**.
-- Labels are case-sensitive and must match exactly (`wocs`, `level 1`, `level 2`, `level 3`).
+- Every eligible WOCS PR must carry the `wocs` label and **exactly one** difficulty label (`level 1`, `level 2`, or `level 3`) **before merging**.
+- When you reference an assigned issue in your PR description (e.g., `Closes #12`), the **WOCS Label Check** bot automatically applies `wocs` and inherits the linked issue's difficulty label if none is set yet.
+- The **WOCS Label Check** CI job validates that `wocs` and exactly one difficulty label (`level 1`, `level 2`, or `level 3`) are present (all labels are case-sensitive). Maintainers/admins can add `skip-wocs` on non-WOCS maintenance PRs.
 - Once a PR is merged, its assigned difficulty level is final. Track progress on the [WOCS Leaderboard](https://woc.codesocial.tech/leaderboard).
 
 ---
