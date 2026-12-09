@@ -148,7 +148,7 @@ Before submitting any pull request, you must verify your changes locally:
    ```bash
    npm run check
    ```
-   *(This runs `typecheck`, `lint`, `test`, and `build`. You can also run `npm run test:coverage` or `npm run test:e2e` after building.)*
+   *(This runs `typecheck`, `lint`, `test`, and `build`. You can also run `npm run test:coverage`.)*
 2. **Run and verify the extension in Chrome:**
    - Load the rebuilt `dist/` folder in `chrome://extensions/`.
    - Test your changes against `test-forms/index.html` (and real forms or Google Forms if applicable).
