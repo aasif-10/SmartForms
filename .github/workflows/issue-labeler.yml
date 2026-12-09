@@ -1,19 +1,21 @@
-name: Issue Auto-Labeler
+name: Issue Auto-Labeler & WOCS Check
 
 on:
   issues:
-    types: [opened, edited, labeled]
+    types: [opened, edited, reopened, labeled, unlabeled]
 
 permissions:
   issues: write
 
 jobs:
-  auto-label-issue:
+  issue-labels-and-check:
+    name: Issue Label Check
     if: ${{ github.event.sender.type != 'Bot' }}
     runs-on: ubuntu-latest
 
     steps:
-      - name: Assign category and starter labels to issue
+      - name: Auto-assign default wocs, category, and starter labels
+        if: ${{ github.event.action == 'opened' || github.event.action == 'edited' || github.event.action == 'reopened' || (github.event.action == 'labeled' && github.event.label.name == 'level 1') }}
         uses: actions/github-script@v7
         with:
           script: |
@@ -30,13 +32,23 @@ jobs:
               issue_number: issue.number,
             });
             const currentLabels = new Set(currentLabelsData.map((l) => l.name));
-            const labelsToAdd = new Set();
 
+            if (currentLabels.has("skip-wocs")) {
+              core.info("Issue has 'skip-wocs'; skipping auto-labeling.");
+              return;
+            }
+
+            const labelsToAdd = new Set();
             const DIFFICULTY_LABELS = ["level 1", "level 2", "level 3"];
             const hasDifficulty = DIFFICULTY_LABELS.some((l) => currentLabels.has(l));
 
-            if (action === "opened" || action === "edited") {
-              // 1. Respect checked difficulty level checkboxes from issue templates
+            // 1. Default-add 'wocs' when an issue is opened or reopened
+            if ((action === "opened" || action === "reopened") && !currentLabels.has("wocs")) {
+              labelsToAdd.add("wocs");
+            }
+
+            if (action === "opened" || action === "edited" || action === "reopened") {
+              // 2. Respect checked difficulty level checkboxes from issue templates
               if (!hasDifficulty) {
                 for (const level of DIFFICULTY_LABELS) {
                   const checkboxRegex = new RegExp(`-\\s*\\[x\\]\\s*\\\`?${level}\\\`?`, "i");
@@ -47,7 +59,7 @@ jobs:
                 }
               }
 
-              // 2. Type labels: bug / enhancement / documentation
+              // 3. Type labels: bug / enhancement / documentation
               if (/^bug[:\s]/i.test(title) || /\b(steps to reproduce|stack trace|crash|broken|doesn't work|does not work|error|exception)\b/i.test(text)) {
                 labelsToAdd.add("bug");
               }
@@ -60,7 +72,7 @@ jobs:
                 labelsToAdd.add("documentation");
               }
 
-              // 3. Area labels aligned with SmartForms modules
+              // 4. Area labels aligned with SmartForms modules
               if (/\b(vitest|unit test|test case|__tests__|test-forms)\b/i.test(text)) {
                 labelsToAdd.add("testing");
               }
@@ -74,7 +86,7 @@ jobs:
               }
             }
 
-            // 4. Automatically pair 'level 1' with 'good first issue'
+            // 5. Automatically pair 'level 1' with 'good first issue'
             if (currentLabels.has("level 1") || labelsToAdd.has("level 1")) {
               labelsToAdd.add("good first issue");
             }
@@ -91,3 +103,108 @@ jobs:
             } else {
               core.info("No new labels to add.");
             }
+
+      - name: Verify issue has wocs and difficulty label
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const issue = context.payload.issue;
+            const marker = "<!-- smartforms-issue-label-check -->";
+
+            const { data: labelsData } = await github.rest.issues.listLabelsOnIssue({
+              owner,
+              repo,
+              issue_number: issue.number,
+            });
+            const labels = labelsData.map((l) => l.name);
+
+            if (labels.includes("skip-wocs")) {
+              core.info("Issue has 'skip-wocs'; skipping WOCS issue label check.");
+              return;
+            }
+
+            const DIFFICULTY_LABELS = ["level 1", "level 2", "level 3"];
+            const hasWocs = labels.includes("wocs");
+            const matchedDifficulties = labels.filter((l) => DIFFICULTY_LABELS.includes(l));
+            const errors = [];
+
+            if (!hasWocs) {
+              const caseMismatch = labels.find((l) => l.toLowerCase() === "wocs" && l !== "wocs");
+              if (caseMismatch) {
+                errors.push(`Found "${caseMismatch}", but WOCS requires the exact lowercase label \`wocs\`.`);
+              } else {
+                errors.push("Missing required label: `wocs` (exact lowercase).");
+              }
+            }
+
+            if (matchedDifficulties.length === 0) {
+              const nearMatch = labels.find((l) => /^level[\s_-]?[123]$/i.test(l) && !DIFFICULTY_LABELS.includes(l));
+              if (nearMatch) {
+                errors.push(`Found "${nearMatch}", but difficulty labels are case-sensitive and must be exactly \`level 1\`, \`level 2\`, or \`level 3\`.`);
+              } else {
+                errors.push("Missing difficulty label: please add exactly one of `level 1`, `level 2`, or `level 3`.");
+              }
+            } else if (matchedDifficulties.length > 1) {
+              errors.push(`Expected exactly one difficulty label, found ${matchedDifficulties.length}: ${matchedDifficulties.map((l) => `\`${l}\``).join(", ")}.`);
+            }
+
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner,
+              repo,
+              issue_number: issue.number,
+              per_page: 100,
+            });
+            const existingBotComment = comments.find((c) => (c.body || "").includes(marker));
+
+            if (errors.length > 0) {
+              const body = [
+                marker,
+                "### WOCS Issue Label Check Failed",
+                "",
+                ...errors.map((e) => `- ${e}`),
+                "",
+                `Current labels: ${labels.length ? labels.map((l) => `\`${l}\``).join(", ") : "_none_"}`,
+                "",
+                `*(Add \`skip-wocs\` if this issue is not part of WOCS.)*`,
+              ].join("\n");
+
+              if (existingBotComment) {
+                await github.rest.issues.updateComment({
+                  owner,
+                  repo,
+                  comment_id: existingBotComment.id,
+                  body,
+                });
+              } else {
+                await github.rest.issues.createComment({
+                  owner,
+                  repo,
+                  issue_number: issue.number,
+                  body,
+                });
+              }
+
+              await core.summary
+                .addHeading("Issue Label Check Failed")
+                .addList(errors)
+                .write();
+              core.setFailed(errors.join(" "));
+              return;
+            }
+
+            // If previously flagged, update the comment to confirm it is now valid
+            if (existingBotComment) {
+              await github.rest.issues.updateComment({
+                owner,
+                repo,
+                comment_id: existingBotComment.id,
+                body: `${marker}\nWOCS issue label check passed (\`wocs\` + \`${matchedDifficulties[0]}\`).`,
+              });
+            }
+
+            await core.summary
+              .addHeading("Issue Label Check Passed")
+              .addRaw(`Issue #${issue.number} has \`wocs\` and \`${matchedDifficulties[0]}\`.`)
+              .write();
+            core.info(`Issue label check passed: wocs + ${matchedDifficulties[0]}`);
