@@ -4,13 +4,21 @@ on:
   push:
     branches:
       - main
-      - feat/onboarding-page
   pull_request:
     branches:
       - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-test-lint:
+    name: Build, Test & Lint
     runs-on: ubuntu-latest
 
     steps:
@@ -26,19 +34,85 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build
-        run: npm run build
-
-      - name: Test
-        run: npm run test
+      - name: Typecheck
+        run: npm run typecheck
 
       - name: Lint
         run: npm run lint
 
-      - name: Production dependency audit
-        run: npm audit --omit=dev
+      - name: Run tests
+        run: npm run test
+
+      - name: Build extension
+        run: npm run build
+
+      - name: Verify extension bundle outputs
+        run: |
+          node <<'EOF'
+          const fs = require("fs");
+          const required = [
+            "dist/manifest.json",
+            "dist/background/service-worker.js",
+            "dist/content/loader.js",
+            "dist/content/content.js",
+            "dist/src/popup/index.html",
+            "dist/src/options/index.html",
+            "dist/src/onboarding/index.html",
+          ];
+          for (const file of required) {
+            if (!fs.existsSync(file)) {
+              console.error("Missing expected build artifact:", file);
+              process.exit(1);
+            }
+          }
+          JSON.parse(fs.readFileSync("dist/manifest.json", "utf8"));
+          console.log("All expected extension bundle artifacts verified.");
+          EOF
+
+      - name: Upload extension build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: smartforms-extension-dist
+          path: dist/
+          retention-days: 7
+
+  privacy-and-manifest:
+    name: Privacy & Manifest Guardrails
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Enforce zero external network calls in source
+        run: |
+          if grep -rnE '\bfetch\s*\(|XMLHttpRequest|navigator\.sendBeacon|new\s+WebSocket\s*\(' src \
+            --exclude-dir=__tests__ \
+            --include='*.ts' \
+            --include='*.tsx'; then
+            echo "Error: External network APIs are prohibited by SmartForms privacy rules."
+            exit 1
+          fi
+
+      - name: Validate Manifest V3 & strict CSP
+        run: |
+          node <<'EOF'
+          const fs = require("fs");
+          const manifest = JSON.parse(fs.readFileSync("public/manifest.json", "utf8"));
+          if (manifest.manifest_version !== 3) {
+            console.error("Expected manifest_version 3, got:", manifest.manifest_version);
+            process.exit(1);
+          }
+          const csp = manifest.content_security_policy?.extension_pages || "";
+          if (!csp.includes("script-src 'self'") || csp.includes("unsafe-eval") || /https?:/i.test(csp)) {
+            console.error("Invalid extension_pages CSP:", csp);
+            process.exit(1);
+          }
+          console.log("Manifest V3 and CSP validated.");
+          EOF
 
   security-audit:
+    name: Dependency Security Audit
     runs-on: ubuntu-latest
 
     steps:
@@ -53,6 +127,9 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Production dependency audit
+        run: npm audit --omit=dev
 
       - name: Full dependency audit
         run: npm audit
