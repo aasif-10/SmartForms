@@ -110,7 +110,6 @@ jobs:
           script: |
             const { owner, repo } = context.repo;
             const issue = context.payload.issue;
-            const marker = "<!-- smartforms-issue-label-check -->";
 
             const { data: labelsData } = await github.rest.issues.listLabelsOnIssue({
               owner,
@@ -149,58 +148,13 @@ jobs:
               errors.push(`Expected exactly one difficulty label, found ${matchedDifficulties.length}: ${matchedDifficulties.map((l) => `\`${l}\``).join(", ")}.`);
             }
 
-            const comments = await github.paginate(github.rest.issues.listComments, {
-              owner,
-              repo,
-              issue_number: issue.number,
-              per_page: 100,
-            });
-            const existingBotComment = comments.find((c) => (c.body || "").includes(marker));
-
             if (errors.length > 0) {
-              const body = [
-                marker,
-                "### WOCS Issue Label Check Failed",
-                "",
-                ...errors.map((e) => `- ${e}`),
-                "",
-                `Current labels: ${labels.length ? labels.map((l) => `\`${l}\``).join(", ") : "_none_"}`,
-                "",
-                `*(Add \`skip-wocs\` if this issue is not part of WOCS.)*`,
-              ].join("\n");
-
-              if (existingBotComment) {
-                await github.rest.issues.updateComment({
-                  owner,
-                  repo,
-                  comment_id: existingBotComment.id,
-                  body,
-                });
-              } else {
-                await github.rest.issues.createComment({
-                  owner,
-                  repo,
-                  issue_number: issue.number,
-                  body,
-                });
-              }
-
               await core.summary
                 .addHeading("Issue Label Check Failed")
                 .addList(errors)
                 .write();
               core.setFailed(errors.join(" "));
               return;
-            }
-
-            // If previously flagged, update the comment to confirm it is now valid
-            if (existingBotComment) {
-              await github.rest.issues.updateComment({
-                owner,
-                repo,
-                comment_id: existingBotComment.id,
-                body: `${marker}\nWOCS issue label check passed (\`wocs\` + \`${matchedDifficulties[0]}\`).`,
-              });
             }
 
             await core.summary
