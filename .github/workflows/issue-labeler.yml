@@ -1,15 +1,15 @@
-name: Issue Auto-Labeler & WOCS Check
+name: Issue Auto-Labeler
 
 on:
   issues:
-    types: [opened, edited, reopened, labeled, unlabeled]
+    types: [opened, edited, reopened, labeled]
 
 permissions:
   issues: write
 
 jobs:
-  issue-labels-and-check:
-    name: Issue Label Check
+  auto-label-issue:
+    name: Auto-Label Issue
     if: ${{ github.event.sender.type != 'Bot' }}
     runs-on: ubuntu-latest
 
@@ -103,62 +103,3 @@ jobs:
             } else {
               core.info("No new labels to add.");
             }
-
-      - name: Verify issue has wocs and difficulty label
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const { owner, repo } = context.repo;
-            const issue = context.payload.issue;
-
-            const { data: labelsData } = await github.rest.issues.listLabelsOnIssue({
-              owner,
-              repo,
-              issue_number: issue.number,
-            });
-            const labels = labelsData.map((l) => l.name);
-
-            if (labels.includes("skip-wocs")) {
-              core.info("Issue has 'skip-wocs'; skipping WOCS issue label check.");
-              return;
-            }
-
-            const DIFFICULTY_LABELS = ["level 1", "level 2", "level 3"];
-            const hasWocs = labels.includes("wocs");
-            const matchedDifficulties = labels.filter((l) => DIFFICULTY_LABELS.includes(l));
-            const errors = [];
-
-            if (!hasWocs) {
-              const caseMismatch = labels.find((l) => l.toLowerCase() === "wocs" && l !== "wocs");
-              if (caseMismatch) {
-                errors.push(`Found "${caseMismatch}", but WOCS requires the exact lowercase label \`wocs\`.`);
-              } else {
-                errors.push("Missing required label: `wocs` (exact lowercase).");
-              }
-            }
-
-            if (matchedDifficulties.length === 0) {
-              const nearMatch = labels.find((l) => /^level[\s_-]?[123]$/i.test(l) && !DIFFICULTY_LABELS.includes(l));
-              if (nearMatch) {
-                errors.push(`Found "${nearMatch}", but difficulty labels are case-sensitive and must be exactly \`level 1\`, \`level 2\`, or \`level 3\`.`);
-              } else {
-                errors.push("Missing difficulty label: please add exactly one of `level 1`, `level 2`, or `level 3`.");
-              }
-            } else if (matchedDifficulties.length > 1) {
-              errors.push(`Expected exactly one difficulty label, found ${matchedDifficulties.length}: ${matchedDifficulties.map((l) => `\`${l}\``).join(", ")}.`);
-            }
-
-            if (errors.length > 0) {
-              await core.summary
-                .addHeading("Issue Label Check Failed")
-                .addList(errors)
-                .write();
-              core.setFailed(errors.join(" "));
-              return;
-            }
-
-            await core.summary
-              .addHeading("Issue Label Check Passed")
-              .addRaw(`Issue #${issue.number} has \`wocs\` and \`${matchedDifficulties[0]}\`.`)
-              .write();
-            core.info(`Issue label check passed: wocs + ${matchedDifficulties[0]}`);
