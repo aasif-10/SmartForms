@@ -66,6 +66,49 @@ jobs:
                 return;
               }
 
+              // Require external contributors to star the repository before assignment
+              let isMaintainer = commenter.toLowerCase() === owner.toLowerCase();
+              if (!isMaintainer) {
+                try {
+                  const { data: perm } = await github.rest.repos.getCollaboratorPermissionLevel({
+                    owner,
+                    repo,
+                    username: commenter,
+                  });
+                  isMaintainer = ["admin", "maintain", "write"].includes(perm.permission);
+                } catch {
+                  isMaintainer = false;
+                }
+              }
+
+              if (!isMaintainer) {
+                let hasStarred = false;
+                const targetUser = commenter.toLowerCase();
+                for await (const page of github.paginate.iterator(
+                  github.rest.activity.listStargazersForRepo,
+                  { owner, repo, per_page: 100 }
+                )) {
+                  if (page.data.some((u) => (u.login || "").toLowerCase() === targetUser)) {
+                    hasStarred = true;
+                    break;
+                  }
+                }
+
+                if (!hasStarred) {
+                  await github.rest.issues.createComment({
+                    owner,
+                    repo,
+                    issue_number,
+                    body: [
+                      `@${commenter} Please ⭐ **star the [${owner}/${repo}](https://github.com/${owner}/${repo}) repository** before getting assigned to an issue.`,
+                      "",
+                      `Once you have starred the repository, comment \`/assign\` again and you will be assigned automatically!`,
+                    ].join("\n"),
+                  });
+                  return;
+                }
+              }
+
               await github.rest.issues.addAssignees({
                 owner,
                 repo,

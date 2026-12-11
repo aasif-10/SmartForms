@@ -117,7 +117,7 @@ Issues in this repository use **WOCS labels** to indicate scope and expected com
 
 To avoid duplicate work and keep contributions fair for everyone:
 
-1. **Claim an issue with `/assign` before raising a PR:** Contributors **must first get assigned** to an open, unassigned issue by commenting `/assign` on the issue (our GitHub bot will assign you automatically). Do **not** open a pull request for an issue until you are assigned to it.
+1. **Star the repo & claim an issue with `/assign` before raising a PR:** Please ⭐ **star the repository** first, then leave a `/assign` comment on an open, unassigned issue (our GitHub bot will verify and assign you automatically). Do **not** open a pull request for an issue until you are assigned to it.
 2. **7-Day PR Deadline:** Once assigned, you have **7 days** to raise a Pull Request referencing the issue (e.g., `Closes #6`). If no PR is raised within 7 days, the bot will automatically unassign you so other contributors can claim the issue.
 3. **Do not work on already-assigned issues:** If an issue is already assigned to another contributor (or already has an active pull request linked to it), please pick a different open issue instead of submitting competing work.
 4. **Releasing an issue & staying communicative:** If you get stuck, ask questions in the issue comments or the Discord project forum. If you can no longer complete an assigned issue, comment `/unassign` to release it immediately.
