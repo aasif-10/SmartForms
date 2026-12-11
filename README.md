@@ -19,6 +19,7 @@ Key capabilities include:
 
 - **5-Level Cascading Field Classification:** Resolves field intent via custom user/domain overrides, exact taxonomy matches, aliases, HTML `autocomplete` attributes, weighted metadata signals (`label`, `aria-label`, `placeholder`, `name`, `id`, nearby text), and fuzzy matching (Levenshtein similarity + token overlap), plus smart name disambiguation (`full_name` ↔ `first_name` / `last_name`).
 - **Contextual Save & Autofill Prompts:** Watches for new values on form blur/change, prompts to save non-sensitive inputs, and displays keyboard-accessible autofill suggestion chips when you focus a field.
+- **Pause on specific websites:** In Settings, add a hostname to Paused websites. The entry covers that hostname and its subdomains. Reload affected tabs after adding or removing an entry.
 - **Shadow DOM & Trusted Types Safe UI:** Renders suggestion chips and save dialogs inside an isolated Shadow DOM (`#smartform-saver-shadow-host`) using manual DOM construction (no `innerHTML`), preventing CSS collisions and CSP/Trusted Types crashes on Google properties.
 - **100% Offline & Privacy-First:** Stores all data locally via `chrome.storage.local` with **zero** external network requests or telemetry, and actively blocks sensitive fields (passwords, OTPs, CVVs, credit cards, SSNs, tokens, CAPTCHAs).
 - **Full Management Experience:** Includes a React-based extension **Popup**, a full-page **Options** dashboard, an **Onboarding** guide on install, JSON **Import/Export**, and local data clearing.
