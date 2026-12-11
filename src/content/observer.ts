@@ -51,25 +51,26 @@ export function startObserving(callback: FieldCallback): void {
   onNewFields = callback;
 
   observer = new MutationObserver((mutations) => {
-    // Check if any mutation actually added relevant nodes
-    let hasNewNodes = false;
-
+    let fieldsChanged = false;
     for (const mutation of mutations) {
-      if (mutation.type === 'childList' && mutation.addedNodes.length > 0) {
-        for (const node of mutation.addedNodes) {
-          if (node instanceof HTMLElement) {
-            // Check if the added node is or contains a form field
-            if (node.matches?.(FIELD_SELECTORS) || node.querySelector?.(FIELD_SELECTORS)) {
-              hasNewNodes = true;
-              break;
-            }
-          }
+      for (const node of mutation.addedNodes) {
+        if (node instanceof HTMLElement && (node.matches(FIELD_SELECTORS) || node.querySelector(FIELD_SELECTORS))) {
+          fieldsChanged = true;
         }
       }
-      if (hasNewNodes) break;
+      for (const node of mutation.removedNodes) {
+        if (!(node instanceof HTMLElement)) continue;
+        if (node.matches(FIELD_SELECTORS)) {
+          processedElements.delete(node);
+          fieldsChanged = true;
+        }
+        for (const child of node.querySelectorAll(FIELD_SELECTORS)) {
+          processedElements.delete(child);
+          fieldsChanged = true;
+        }
+      }
     }
-
-    if (!hasNewNodes) return;
+    if (!fieldsChanged) return;
 
     // Debounce to batch-process mutations
     if (debounceTimer) {
@@ -125,8 +126,8 @@ function processNewFields(): void {
 
   if (newFields.length > 0) {
     logger.debug(`Found ${newFields.length} new fields`);
-    onNewFields(newFields);
   }
+  onNewFields(newFields);
 }
 
 /**
