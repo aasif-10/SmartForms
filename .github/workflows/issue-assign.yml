@@ -5,6 +5,7 @@ on:
     types: [created]
 
 permissions:
+  contents: read
   issues: write
 
 jobs:
@@ -68,14 +69,85 @@ jobs:
 
               // Require starring the repository before getting assigned
               let hasStarred = false;
+              let starCheckSucceeded = false;
               const targetUser = commenter.toLowerCase();
-              for await (const page of github.paginate.iterator(
-                github.rest.activity.listStargazersForRepo,
-                { owner, repo, per_page: 100 }
-              )) {
-                if (page.data.some((u) => (u.login || "").toLowerCase() === targetUser)) {
-                  hasStarred = true;
-                  break;
+              const targetRepo = `${owner}/${repo}`.toLowerCase();
+
+              // 1. Try GraphQL stargazers via GITHUB_TOKEN
+              try {
+                let cursor = null;
+                let hasNextPage = true;
+                while (hasNextPage) {
+                  const res = await github.graphql(
+                    `query($owner: String!, $repo: String!, $cursor: String) {
+                      repository(owner: $owner, name: $repo) {
+                        stargazers(first: 100, after: $cursor, orderBy: { field: STARRED_AT, direction: DESC }) {
+                          pageInfo { hasNextPage endCursor }
+                          nodes { login }
+                        }
+                      }
+                    }`,
+                    { owner, repo, cursor }
+                  );
+                  const stargazers = res?.repository?.stargazers;
+                  if (!stargazers) break;
+                  starCheckSucceeded = true;
+                  if (stargazers.nodes.some((u) => (u?.login || "").toLowerCase() === targetUser)) {
+                    hasStarred = true;
+                    break;
+                  }
+                  hasNextPage = stargazers.pageInfo.hasNextPage;
+                  cursor = stargazers.pageInfo.endCursor;
+                }
+              } catch (err) {
+                core.info(`GraphQL stargazers check unavailable (${err.message}); falling back.`);
+              }
+
+              // 2. Fallback: Try REST stargazers via GITHUB_TOKEN
+              if (!starCheckSucceeded) {
+                try {
+                  for await (const page of github.paginate.iterator(
+                    github.rest.activity.listStargazersForRepo,
+                    { owner, repo, per_page: 100 }
+                  )) {
+                    starCheckSucceeded = true;
+                    if (page.data.some((u) => (u.login || "").toLowerCase() === targetUser)) {
+                      hasStarred = true;
+                      break;
+                    }
+                  }
+                } catch (err) {
+                  core.info(`REST stargazers check unavailable (${err.message}); falling back.`);
+                }
+              }
+
+              // 3. Fallback: Public user starred-repos endpoint (no installation token restriction)
+              if (!starCheckSucceeded) {
+                try {
+                  for (let page = 1; page <= 5; page++) {
+                    const resp = await fetch(
+                      `https://api.github.com/users/${encodeURIComponent(commenter)}/starred?sort=created&direction=desc&per_page=100&page=${page}`,
+                      {
+                        headers: {
+                          Accept: "application/vnd.github+json",
+                          "User-Agent": "SmartForms-Assign-Bot",
+                        },
+                      }
+                    );
+                    if (!resp.ok) {
+                      throw new Error(`HTTP ${resp.status}`);
+                    }
+                    const starredRepos = await resp.json();
+                    starCheckSucceeded = true;
+                    if (starredRepos.some((r) => (r.full_name || "").toLowerCase() === targetRepo)) {
+                      hasStarred = true;
+                      break;
+                    }
+                    if (starredRepos.length < 100) break;
+                  }
+                } catch (err) {
+                  core.setFailed(`Unable to verify repository star for @${commenter}: ${err.message}`);
+                  return;
                 }
               }
 
