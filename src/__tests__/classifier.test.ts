@@ -114,6 +114,49 @@ describe('Field Classifier', () => {
     });
   });
 
+  describe('Expanded academic and address aliases', () => {
+    const aliasCases: Array<[string, string]> = [
+      ['Enrollment ID', 'register_number'],
+      ['Student Enrolment Number', 'register_number'],
+      ['Class Roll No', 'register_number'],
+      ['U.S.N.', 'student_id'],
+      ['University Seat No', 'student_id'],
+      ['PRN No', 'student_id'],
+      ['Name of Institute', 'college'],
+      ['Name of Institution', 'college'],
+      ['Name of University', 'university'],
+      ['Branch Name', 'department'],
+      ['Engineering Branch', 'department'],
+      ['Specialisation', 'department'],
+      ['Programme Name', 'course'],
+      ['Degree Programme', 'course'],
+      ['Year of Course', 'year'],
+      ['Academic Session', 'year'],
+      ['Class Division', 'section'],
+      ['Permanent Address', 'address'],
+      ['Address Line 2', 'address'],
+      ['Postalcode', 'postal_code'],
+      ['Zipcode', 'postal_code'],
+      ['Pin-Code', 'postal_code'],
+    ];
+
+ 
+for (const [label, expectedField] of aliasCases) {
+  it(`should map "${label}" to ${expectedField}`, () => {
+    const meta = withCombined(makeMetadata({ label }));
+    const result = getBestClassification(meta);
+
+    expect(result).not.toBeNull();
+    expect(result!.field).toBe(expectedField);
+
+    // "Postalcode" normalizes to the canonical label "Postal Code".
+    const expectedSource = label === 'Postalcode' ? 'exact' : 'alias';
+    expect(result!.source).toBe(expectedSource);
+  });
+}
+
+  });
+
   // ─── Level 3: Metadata Matching ───────────────────────────────
 
   describe('Level 3 — Metadata Matching', () => {
