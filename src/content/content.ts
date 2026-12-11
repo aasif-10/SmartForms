@@ -3,14 +3,13 @@
 import type { ExtensionSettings, FieldOverride } from '../shared/types';
 import { DEFAULT_SETTINGS } from '../shared/types';
 import { KEYS as STORAGE_KEYS } from '../shared/storage/chrome-storage';
+import { isExcludedDomain } from '../shared/utils/excluded-domains';
 import { logger } from '../shared/utils/logger';
 import { detectFields } from './field-detector';
 import { startObserving, stopObserving } from './observer';
 import { cleanupField, processFieldForAutofill } from './autofill';
 import { attachSavePrompt, detachSavePrompt } from './save-prompt';
 import { destroyShadowContainer } from './ui/shadow-container';
-import { isExcludedDomain } from '../shared/utils/excluded-domains';
-import { logger } from '../shared/utils/logger';
 
 const hostname = window.location.hostname;
 const fields = new Map<HTMLElement, AbortController>();
@@ -62,9 +61,6 @@ function processFields(added: HTMLElement[]): void {
     }
   }
 }
-    }
-  }
-}
 
 function cleanup(): void {
   stopObserving();
@@ -74,7 +70,11 @@ function cleanup(): void {
 
 function refreshFields(): void {
   cleanup();
-  if (!settings.enabled || (!settings.showAutofillSuggestions && !settings.askBeforeSaving)) return;
+  if (
+    !settings.enabled ||
+    isExcludedDomain(hostname, settings.excludedDomains) ||
+    (!settings.showAutofillSuggestions && !settings.askBeforeSaving)
+  ) return;
 
   startObserving(processFields);
   processFields(detectFields());
@@ -99,6 +99,7 @@ function applyConfiguration(changes: Record<string, chrome.storage.StorageChange
   if (initialized && (
     mappingsChange ||
     previous.enabled !== settings.enabled ||
+    isExcludedDomain(hostname, previous.excludedDomains) !== isExcludedDomain(hostname, settings.excludedDomains) ||
     previous.showAutofillSuggestions !== settings.showAutofillSuggestions ||
     previous.askBeforeSaving !== settings.askBeforeSaving
   )) {

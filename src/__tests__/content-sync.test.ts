@@ -89,6 +89,20 @@ describe('settings and mapping live sync in an open page', () => {
     expect(input().value).toBe('');
   });
 
+  it('pauses and resumes this tab when its hostname is excluded and restored', async () => {
+    input().focus();
+    await boot();
+    expect(overlays('.sf-suggestion')).toHaveLength(1);
+
+    settings({ excludedDomains: [window.location.hostname] });
+    expect(document.querySelector('#smartform-saver-shadow-host')).toBeNull();
+
+    settings({ excludedDomains: ['different.example'] });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(overlays('.sf-suggestion')).toHaveLength(1);
+    expect(document.querySelectorAll('#smartform-saver-shadow-host')).toHaveLength(1);
+  });
+
   it('cancels pending save work and attaches a single prompt when saving is turned back on', async () => {
     await boot();
     let complete: (response: object) => void = () => {};
