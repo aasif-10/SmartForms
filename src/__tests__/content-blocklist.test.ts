@@ -6,7 +6,7 @@ const { detectFields, startObserving } = vi.hoisted(() => ({
   detectFields: vi.fn(() => []),
   startObserving: vi.fn(),
 }));
-vi.mock('../content/field-detector', () => ({ detectFields }));
+vi.mock('../content/field-detector', () => ({ detectFields, isFormPage: vi.fn(() => true) }));
 vi.mock('../content/observer', () => ({ startObserving, stopObserving: vi.fn() }));
 
 beforeEach(() => {
