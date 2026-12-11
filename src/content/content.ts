@@ -24,6 +24,7 @@ import { startObserving, stopObserving } from './observer';
 import { processFieldForAutofill } from './autofill';
 import { attachSavePrompt } from './save-prompt';
 import { destroyShadowContainer } from './ui/shadow-container';
+import { isExcludedDomain } from '../shared/utils/excluded-domains';
 import { logger } from '../shared/utils/logger';
 
 let isInitialized = false;
@@ -59,6 +60,11 @@ async function initialize(): Promise<void> {
     return;
   }
 
+  if (isExcludedDomain(hostname, settings.excludedDomains)) {
+    logger.debug('Extension is paused on this site');
+    return;
+  }
+
   // Load custom mappings
   try {
     const mappingsResp = await sendMessage<FieldOverride[]>({
@@ -74,6 +80,7 @@ async function initialize(): Promise<void> {
   // Process initial fields
   const initialFields = detectFields();
   await processFields(initialFields);
+  if (!settings.enabled || isExcludedDomain(hostname, settings.excludedDomains)) return;
 
   // Start observing for dynamic fields
   startObserving(async (newFields) => {
@@ -89,6 +96,8 @@ async function initialize(): Promise<void> {
  * Process a batch of form fields.
  */
 async function processFields(fields: HTMLElement[]): Promise<void> {
+  if (!settings.enabled || isExcludedDomain(hostname, settings.excludedDomains)) return;
+
   for (const field of fields) {
     try {
       // Process for autofill (classify + show suggestions)
