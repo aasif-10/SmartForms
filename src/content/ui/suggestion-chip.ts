@@ -3,7 +3,8 @@
  *
  * Renders autofill suggestions near form fields.
  * Supports single-value and multi-value display.
- * Respects keyboard navigation (Tab/Enter to accept, Escape to dismiss).
+ * Keyboard: Tab/Enter to accept, Escape to dismiss, and
+ * ArrowDown/ArrowUp to move through the multi-value dropdown.
  */
 
 import type { SavedValue } from '../../shared/types';
@@ -12,6 +13,9 @@ import { logger } from '../../shared/utils/logger';
 
 /** Track active suggestions to prevent duplicates. */
 const activeSuggestions = new Map<HTMLElement, HTMLElement>();
+
+/** Only one multi-value dropdown can be open at a time. */
+let openDropdown: { field: HTMLElement; element: HTMLElement } | null = null;
 
 /**
  * Show an autofill suggestion near a form field.
@@ -63,7 +67,8 @@ export function showSuggestion(
     contentDiv.appendChild(inferredDiv);
   }
 
-  if (savedValues.length > 1) {
+  const hasMore = savedValues.length > 1;
+  if (hasMore) {
     const multiBtn = document.createElement('button');
     multiBtn.className = 'sf-suggestion-multi';
     multiBtn.title = 'See more options';
@@ -87,29 +92,41 @@ export function showSuggestion(
 
   // ─── Event Handlers ──────────────────────────────────────────
 
-  const handleClick = (e: Event) => {
+  const openMore = () =>
+    showMultiValueDropdown(targetField, savedValues, fieldLabel, chip, onAccept, onDismiss);
+
+  // Stop the chip from taking focus on mousedown. If the input loses focus,
+  // its blur handler removes the chip before a slow click can land.
+  chip.addEventListener('mousedown', (e) => e.preventDefault());
+
+  chip.addEventListener('click', (e) => {
     e.stopPropagation();
     const target = e.target as HTMLElement;
 
-    // Dismiss button
-    if (target.classList.contains('sf-suggestion-dismiss')) {
+    if (target.closest('.sf-suggestion-dismiss')) {
       dismissWithAnimation(chip, targetField, onDismiss);
       return;
     }
 
-    // Multi-value dropdown
-    if (target.classList.contains('sf-suggestion-multi') && savedValues.length > 1) {
-      showMultiValueDropdown(targetField, savedValues, fieldLabel, chip, onAccept, onDismiss);
+    if (target.closest('.sf-suggestion-multi')) {
+      openMore();
       return;
     }
 
-    // Accept primary value
+    // Anywhere else on the chip accepts the primary value
     onAccept(primaryValue);
     dismissWithAnimation(chip, targetField, onDismiss);
-  };
+  });
 
-  const handleKeydown = (e: KeyboardEvent) => {
-    if (e.key === 'Escape') {
+  chip.addEventListener('keydown', (e) => {
+    // Let the "+N more" button handle its own Enter/Space/Tab
+    const onMoreBtn = (e.target as HTMLElement).classList.contains('sf-suggestion-multi');
+    if (onMoreBtn && (e.key === 'Enter' || e.key === ' ' || e.key === 'Tab')) return;
+
+    if (e.key === 'ArrowDown' && hasMore) {
+      e.preventDefault();
+      openMore();
+    } else if (e.key === 'Escape') {
       e.preventDefault();
       dismissWithAnimation(chip, targetField, onDismiss);
     } else if (e.key === 'Enter' || e.key === 'Tab') {
@@ -117,10 +134,7 @@ export function showSuggestion(
       onAccept(primaryValue);
       dismissWithAnimation(chip, targetField, onDismiss);
     }
-  };
-
-  chip.addEventListener('click', handleClick);
-  chip.addEventListener('keydown', handleKeydown);
+  });
 
   activeSuggestions.set(targetField, chip);
   logger.debug(`Showing suggestion for field: ${fieldLabel}`);
@@ -137,22 +151,22 @@ function showMultiValueDropdown(
   onAccept: (value: SavedValue) => void,
   onDismiss: () => void
 ): void {
-  const shadow = getShadowContainer();
-
-  // Remove any existing dropdown
-  const existingDropdown = shadow.querySelector('.sf-multi-dropdown');
-  if (existingDropdown) existingDropdown.remove();
+  closeDropdown();
 
   const dropdown = document.createElement('div');
   dropdown.className = 'sf-overlay sf-multi-dropdown';
   dropdown.setAttribute('role', 'listbox');
   dropdown.setAttribute('aria-label', `Saved values for ${fieldLabel}`);
 
-  for (const sv of savedValues) {
+  const items: HTMLElement[] = [];
+
+  savedValues.forEach((sv, index) => {
     const item = document.createElement('div');
     item.className = 'sf-multi-item';
     item.setAttribute('role', 'option');
+    item.setAttribute('aria-selected', 'false');
     item.tabIndex = 0;
+
     if (sv.label) {
       const labelDiv = document.createElement('div');
       labelDiv.className = 'sf-multi-item-label';
@@ -165,42 +179,99 @@ function showMultiValueDropdown(
     valueDiv.textContent = sv.value;
     item.appendChild(valueDiv);
 
+    const pick = () => {
+      closeDropdown();
+      onAccept(sv);
+      targetField.focus();
+      dismissWithAnimation(parentChip, targetField, onDismiss);
+    };
+
     item.addEventListener('click', (e) => {
       e.stopPropagation();
-      onAccept(sv);
-      dropdown.remove();
-      dismissWithAnimation(parentChip, targetField as HTMLInputElement, onDismiss);
+      pick();
+    });
+
+    // So screen readers know which option is current
+    item.addEventListener('focus', () => {
+      items.forEach((other) => other.setAttribute('aria-selected', String(other === item)));
     });
 
     item.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
+      const next = items[(index + 1) % items.length];
+      const prev = items[(index - 1 + items.length) % items.length];
+
+      if (e.key === 'ArrowDown') {
         e.preventDefault();
-        onAccept(sv);
-        dropdown.remove();
-        dismissWithAnimation(parentChip, targetField as HTMLInputElement, onDismiss);
+        next.focus();
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        prev.focus();
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        pick();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        closeDropdown();
+        targetField.focus();
       }
     });
 
+    items.push(item);
     dropdown.appendChild(item);
-  }
+  });
 
-  shadow.appendChild(dropdown);
+  // Close if focus leaves the dropdown (e.g. Tab out)
+  dropdown.addEventListener('focusout', (e) => {
+    const goingTo = e.relatedTarget as Node | null;
+    if (goingTo && !dropdown.contains(goingTo)) closeDropdown();
+  });
+
+  getShadowContainer().appendChild(dropdown);
   positionNearElement(dropdown, parentChip, { top: 4 });
 
-  // Close dropdown on outside click
-  const closeDropdown = (e: Event) => {
-    if (!dropdown.contains(e.target as Node)) {
-      dropdown.remove();
-      document.removeEventListener('click', closeDropdown);
-    }
-  };
-  setTimeout(() => document.addEventListener('click', closeDropdown), 0);
+  openDropdown = { field: targetField, element: dropdown };
+  document.addEventListener('click', closeOnOutsideClick);
+  items[0].focus();
+}
+
+function closeOnOutsideClick(e: MouseEvent): void {
+  if (openDropdown && !e.composedPath().includes(openDropdown.element)) closeDropdown();
+}
+
+/**
+ * Remove the open dropdown (if any) and its outside-click listener.
+ */
+function closeDropdown(): void {
+  if (!openDropdown) return;
+  openDropdown.element.remove();
+  openDropdown = null;
+  document.removeEventListener('click', closeOnOutsideClick);
+}
+
+/**
+ * True while the dropdown for this field is open. The field's blur handler
+ * checks this so moving focus into the dropdown doesn't hide the chip.
+ */
+export function hasOpenSuggestionDropdown(field: HTMLElement): boolean {
+  return openDropdown?.field === field;
+}
+
+/**
+ * Open the dropdown from the keyboard, same as clicking "+N more".
+ * Returns false if there's no chip or nothing more to show.
+ */
+export function openSuggestionDropdown(field: HTMLElement): boolean {
+  const moreBtn = activeSuggestions.get(field)?.querySelector<HTMLElement>('.sf-suggestion-multi');
+  if (!moreBtn) return false;
+  moreBtn.click();
+  return true;
 }
 
 /**
  * Hide the suggestion for a field.
  */
 export function hideSuggestion(field: HTMLElement): void {
+  if (openDropdown?.field === field) closeDropdown();
   const existing = activeSuggestions.get(field);
   if (existing) {
     removeFromShadow(existing);
@@ -212,9 +283,10 @@ export function hideSuggestion(field: HTMLElement): void {
  * Hide all active suggestions.
  */
 export function hideAllSuggestions(): void {
+  closeDropdown();
   for (const chip of activeSuggestions.values()) {
-  removeFromShadow(chip);
-}
+    removeFromShadow(chip);
+  }
   activeSuggestions.clear();
 }
 
@@ -226,12 +298,12 @@ function dismissWithAnimation(
   field: HTMLElement,
   onDismiss: () => void
 ): void {
+  // Clicks on the chip don't reach the document listener, so close the dropdown here
+  if (openDropdown?.field === field) closeDropdown();
   element.classList.add('sf-exiting');
   setTimeout(() => {
     removeFromShadow(element);
-    activeSuggestions.delete(field);
+    if (activeSuggestions.get(field) === element) activeSuggestions.delete(field);
     onDismiss();
   }, 150);
 }
-
-
