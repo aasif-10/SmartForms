@@ -13,13 +13,49 @@ import type { FieldMetadata } from '../shared/types';
 import { isSensitiveElement } from '../shared/constants/sensitive';
 import { logger } from '../shared/utils/logger';
 
+const FORM_INPUT_SELECTOR =
+  'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([type="image"]):not([type="file"]):not([type="search"]), textarea, select';
+
+const KNOWN_FORM_HOSTS = [
+  'typeform.com',
+  'tally.so',
+  'jotform.com',
+];
+
+/**
+ * Determine whether the current page is a form page where SmartForms should activate.
+ * Whitelists known form providers (e.g. Google Forms) and otherwise requires at least
+ * one <form> element with 3 or more non-search input fields.
+ */
+export function isFormPage(): boolean {
+  const { hostname, pathname } = window.location;
+
+  if (hostname === 'docs.google.com' && pathname.startsWith('/forms')) {
+    return true;
+  }
+
+  if (KNOWN_FORM_HOSTS.some((host) => hostname === host || hostname.endsWith(`.${host}`))) {
+    return true;
+  }
+
+  const forms = document.querySelectorAll('form');
+  for (const form of forms) {
+    const inputs = form.querySelectorAll(FORM_INPUT_SELECTOR);
+    if (inputs.length >= 3) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 /**
  * Detect all form input fields on the page.
  * Returns only visible, non-sensitive, non-hidden fields.
  */
 export function detectFields(root: ParentNode = document): HTMLElement[] {
   const selectors = [
-    'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([type="image"]):not([type="file"])',
+    'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([type="image"]):not([type="file"]):not([type="search"])',
     'textarea',
     'select',
     // Google Forms specific: contenteditable areas

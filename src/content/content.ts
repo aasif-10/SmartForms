@@ -19,7 +19,7 @@ import type {
   FieldOverride,
 } from '../shared/types';
 import { DEFAULT_SETTINGS } from '../shared/types';
-import { detectFields } from './field-detector';
+import { detectFields, isFormPage } from './field-detector';
 import { startObserving, stopObserving } from './observer';
 import { processFieldForAutofill } from './autofill';
 import { attachSavePrompt } from './save-prompt';
@@ -62,6 +62,11 @@ async function initialize(): Promise<void> {
 
   if (isExcludedDomain(hostname, settings.excludedDomains)) {
     logger.debug('Extension is paused on this site');
+    return;
+  }
+
+  if (!isFormPage()) {
+    logger.debug('Page does not appear to contain a form, skipping initialization');
     return;
   }
 
