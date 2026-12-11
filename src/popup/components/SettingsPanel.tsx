@@ -1,10 +1,11 @@
 import React from 'react';
 import type { ExtensionSettings } from '../../shared/types';
+import { ExcludedDomains } from './ExcludedDomains';
 import { LockIcon } from './Icons';
 
 interface SettingsPanelProps {
   settings: ExtensionSettings;
-  onUpdate: (updates: Partial<ExtensionSettings>) => void;
+  onUpdate: (updates: Partial<ExtensionSettings>) => Promise<boolean>;
 }
 
 export const SettingsPanel: React.FC<SettingsPanelProps> = ({ settings, onUpdate }) => {
@@ -55,6 +56,11 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ settings, onUpdate
           <span>All saved information is stored locally on your device. No data is ever sent to external servers.</span>
         </p>
       </div>
+
+      <ExcludedDomains
+        domains={settings.excludedDomains}
+        onSave={excludedDomains => onUpdate({ excludedDomains })}
+      />
 
       <div className="sf-settings-section">
         <h4 className="sf-settings-section-title">Advanced</h4>

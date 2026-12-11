@@ -216,7 +216,7 @@ export function hideSuggestion(field: HTMLElement): void {
  */
 export function hideAllSuggestions(): void {
   activeDropdown?.close();
-  for (const [field, chip] of activeSuggestions) {
+  for (const chip of activeSuggestions.values()) {
     removeFromShadow(chip);
   }
   activeSuggestions.clear();

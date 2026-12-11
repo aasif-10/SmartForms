@@ -216,6 +216,43 @@
     </form>
   </div>
 
+  <!-- ─── Form 8: Expanded Academic Portal Aliases ─────────────── -->
+  <div class="form-section">
+    <h2>Form 8: Academic Portal Fields</h2>
+    <p>Tests: enrollment/USN, institute, branch, course, year, and postal-code aliases.</p>
+    <form>
+      <div class="form-group">
+        <label for="f8-enrollment">Enrollment ID</label>
+        <input type="text" id="f8-enrollment" placeholder="Enter enrollment ID" />
+      </div>
+      <div class="form-group">
+        <label for="f8-usn">USN</label>
+        <input type="text" id="f8-usn" placeholder="University seat number" />
+      </div>
+      <div class="form-group">
+        <label for="f8-institute">Name of Institute</label>
+        <input type="text" id="f8-institute" placeholder="Enter institute name" />
+      </div>
+      <div class="form-group">
+        <label for="f8-branch">Branch Name</label>
+        <input type="text" id="f8-branch" placeholder="e.g. Computer Engineering" />
+      </div>
+      <div class="form-group">
+        <label for="f8-programme">Programme Name</label>
+        <input type="text" id="f8-programme" placeholder="Enter programme" />
+      </div>
+      <div class="form-group">
+        <label for="f8-year">Year of Course</label>
+        <input type="text" id="f8-year" placeholder="Enter current year" />
+      </div>
+      <div class="form-group">
+        <label for="f8-pin">Postalcode</label>
+        <input type="text" id="f8-pin" placeholder="Enter postal code" autocomplete="postal-code" />
+      </div>
+      <button type="submit">Submit</button>
+    </form>
+  </div>
+
   <script>
     // Prevent form submissions
     document.querySelectorAll('form').forEach(form => {

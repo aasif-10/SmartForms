@@ -9,6 +9,8 @@ import { startObserving, stopObserving } from './observer';
 import { cleanupField, processFieldForAutofill } from './autofill';
 import { attachSavePrompt, detachSavePrompt } from './save-prompt';
 import { destroyShadowContainer } from './ui/shadow-container';
+import { isExcludedDomain } from '../shared/utils/excluded-domains';
+import { logger } from '../shared/utils/logger';
 
 const hostname = window.location.hostname;
 const fields = new Map<HTMLElement, AbortController>();
@@ -26,18 +28,40 @@ function detachField(field: HTMLElement, controller: AbortController): void {
 }
 
 function processFields(added: HTMLElement[]): void {
+  if (
+    disposed ||
+    !settings.enabled ||
+    isExcludedDomain(hostname, settings.excludedDomains)
+  ) {
+    return;
+  }
+
   for (const [field, controller] of fields) {
     if (!field.isConnected) detachField(field, controller);
   }
+
   for (const field of added) {
     if (!field.isConnected || fields.has(field)) continue;
+
     const controller = new AbortController();
     fields.set(field, controller);
-    if (settings.askBeforeSaving) attachSavePrompt(field, customMappings, hostname);
+
+    if (settings.askBeforeSaving) {
+      attachSavePrompt(field, customMappings, hostname);
+    }
+
     if (settings.showAutofillSuggestions) {
-      void processFieldForAutofill(field, customMappings, hostname, controller.signal).catch(error => {
+      void processFieldForAutofill(
+        field,
+        customMappings,
+        hostname,
+        controller.signal,
+      ).catch(error => {
         if (!controller.signal.aborted) logger.error('Error processing field', error);
       });
+    }
+  }
+}
     }
   }
 }

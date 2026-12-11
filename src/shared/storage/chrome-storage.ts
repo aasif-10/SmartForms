@@ -20,6 +20,7 @@ import type {
 import { DEFAULT_SETTINGS, EXPORT_VERSION } from '../types';
 import type { StorageService } from './storage-service';
 import { generateId } from '../utils/id';
+import { normalizeExcludedDomains } from '../utils/excluded-domains';
 import { logger } from '../utils/logger';
 
 export const KEYS = {
@@ -129,12 +130,14 @@ class ChromeStorageService implements StorageService {
   // ─── Settings ────────────────────────────────────────────────────
 
   async getSettings(): Promise<ExtensionSettings> {
-    return this.get<ExtensionSettings>(KEYS.SETTINGS, { ...DEFAULT_SETTINGS });
+    const saved = await this.get<Partial<ExtensionSettings>>(KEYS.SETTINGS, {});
+    return { ...DEFAULT_SETTINGS, ...saved, excludedDomains: normalizeExcludedDomains(saved.excludedDomains) };
   }
 
   async updateSettings(updates: Partial<ExtensionSettings>): Promise<void> {
     const current = await this.getSettings();
     const merged = { ...current, ...updates };
+    merged.excludedDomains = normalizeExcludedDomains(merged.excludedDomains);
     await this.set(KEYS.SETTINGS, merged);
     logger.info('Updated settings');
   }
