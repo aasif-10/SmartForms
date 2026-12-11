@@ -212,9 +212,9 @@ export function hideSuggestion(field: HTMLElement): void {
  * Hide all active suggestions.
  */
 export function hideAllSuggestions(): void {
-  for (const [field, chip] of activeSuggestions) {
-    removeFromShadow(chip);
-  }
+  for (const chip of activeSuggestions.values()) {
+  removeFromShadow(chip);
+}
   activeSuggestions.clear();
 }
 
