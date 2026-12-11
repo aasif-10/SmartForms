@@ -67,6 +67,31 @@ jobs:
                 return;
               }
 
+              // Enforce maximum of 2 open assigned issues per contributor
+              const MAX_ASSIGNED_ISSUES = 2;
+              const openAssigned = await github.paginate(github.rest.issues.listForRepo, {
+                owner,
+                repo,
+                state: "open",
+                assignee: commenter,
+                per_page: 100,
+              });
+              const activeIssues = openAssigned.filter((i) => !i.pull_request);
+              if (activeIssues.length >= MAX_ASSIGNED_ISSUES) {
+                const issueLinks = activeIssues.map((i) => `#${i.number}`).join(", ");
+                await github.rest.issues.createComment({
+                  owner,
+                  repo,
+                  issue_number,
+                  body: [
+                    `@${commenter} You already have **${activeIssues.length}** open issue(s) assigned (${issueLinks}).`,
+                    "",
+                    `Contributors can take a maximum of **${MAX_ASSIGNED_ISSUES} open issues** at a time. Please complete one of your current issues or comment \`/unassign\` on an issue before claiming another.`,
+                  ].join("\n"),
+                });
+                return;
+              }
+
               // Require starring the repository before getting assigned
               let hasStarred = false;
               let starCheckSucceeded = false;

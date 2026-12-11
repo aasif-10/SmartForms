@@ -23,4 +23,4 @@ assignees: ''
 - [ ] `level 3` — Complex contributions
 
 ---
-> **How to Claim:** ⭐ Star this repository first, then comment `/assign` on this issue to get assigned automatically. Once assigned, you have **7 days** to raise a Pull Request referencing this issue (`Closes #<issue-number>`), or you will be unassigned.
+> **How to Claim:** ⭐ Star this repository first, then comment `/assign` on this issue to get assigned automatically (max **2 open issues** per contributor at a time). Once assigned, you have **7 days** to raise a Pull Request referencing this issue (`Closes #<issue-number>`), or you will be unassigned.
