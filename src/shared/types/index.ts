@@ -134,6 +134,7 @@ export interface FieldOverride {
 
 export interface ExtensionSettings {
   enabled: boolean;
+  excludedDomains: string[];
   showAutofillSuggestions: boolean;
   askBeforeSaving: boolean;
   autoFillHighConfidence: boolean;
@@ -146,6 +147,7 @@ export interface ExtensionSettings {
 
 export const DEFAULT_SETTINGS: ExtensionSettings = {
   enabled: true,
+  excludedDomains: [],
   showAutofillSuggestions: true,
   askBeforeSaving: true,
   autoFillHighConfidence: true,

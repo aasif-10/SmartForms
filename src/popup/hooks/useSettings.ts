@@ -33,13 +33,14 @@ export function useSettings() {
   }, []);
 
   const updateSettings = useCallback(async (updates: Partial<ExtensionSettings>) => {
-    const newSettings = { ...settings, ...updates };
-    setSettings(newSettings);
-    await sendMessage<void>({
+    const response = await sendMessage<void>({
       type: 'UPDATE_SETTINGS',
       payload: updates,
     });
-  }, [settings]);
+    if (!response.success) return false;
+    setSettings(previous => ({ ...previous, ...updates }));
+    return true;
+  }, []);
 
   return { settings, loading, updateSettings };
 }

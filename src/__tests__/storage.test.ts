@@ -219,6 +219,20 @@ describe('ChromeStorageService', () => {
       const settings = await chromeStorage.getSettings();
       expect(settings.enabled).toBe(true);
       expect(settings.showAutofillSuggestions).toBe(true);
+      expect(settings.excludedDomains).toEqual([]);
+    });
+
+    it('retains saved preferences when a legacy profile has no domain list', async () => {
+      store.sf_settings = { enabled: false };
+      expect(await chromeStorage.getSettings()).toMatchObject({ enabled: false, excludedDomains: [] });
+    });
+
+    it('normalizes and persists additions and removals without changing other settings', async () => {
+      store.sf_settings = { enabled: false };
+      await chromeStorage.updateSettings({ excludedDomains: [' Example.COM. ', 'example.com', '*.invalid.test'] });
+      expect(store.sf_settings).toMatchObject({ enabled: false, excludedDomains: ['example.com'] });
+      await chromeStorage.updateSettings({ excludedDomains: [] });
+      expect(await chromeStorage.getSettings()).toMatchObject({ enabled: false, excludedDomains: [] });
     });
 
     it('should update settings', async () => {
