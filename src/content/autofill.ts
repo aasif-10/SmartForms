@@ -38,10 +38,11 @@ const autofillFields = new WeakMap<HTMLElement, {
 export async function processFieldForAutofill(
   element: HTMLElement,
   customMappings: FieldOverride[],
-  hostname: string
+  hostname: string,
+  signal?: AbortSignal
 ): Promise<FieldClassification[]> {
   // Skip sensitive
-  if (isSensitiveElement(element)) {
+  if (signal?.aborted || isSensitiveElement(element)) {
     logger.debug('Skipping sensitive field for autofill');
     return [];
   }
@@ -74,6 +75,8 @@ export async function processFieldForAutofill(
     logger.error('Failed to fetch saved values', err);
   }
 
+  if (signal?.aborted || !element.isConnected) return [];
+
   // Check for inferred values (e.g., full_name → first_name/last_name)
   let inferredValues: SavedValue[] = [];
   let isInferred = false;
@@ -86,12 +89,16 @@ export async function processFieldForAutofill(
     }
   }
 
+  if (signal?.aborted || !element.isConnected) return [];
+
   const valuesToShow = savedValues.length > 0 ? savedValues : inferredValues;
 
   // Set up focus/blur handlers
   const inputEl = element as HTMLInputElement;
 
+  let blurTimer: ReturnType<typeof setTimeout> | undefined;
   const onFocus = () => {
+    clearTimeout(blurTimer);
     const currentValue = getFieldValue(inputEl);
 
     if (valuesToShow.length === 0) return;
@@ -126,7 +133,7 @@ export async function processFieldForAutofill(
 
   const onBlur = () => {
     // Delay to allow click on suggestion
-    setTimeout(() => {
+    blurTimer = setTimeout(() => {
       hideSuggestion(inputEl);
     }, 200);
   };
@@ -142,6 +149,7 @@ export async function processFieldForAutofill(
   inputEl.addEventListener('keydown', onKeydown);
 
   const cleanup = () => {
+    clearTimeout(blurTimer);
     inputEl.removeEventListener('focus', onFocus);
     inputEl.removeEventListener('blur', onBlur);
     inputEl.removeEventListener('keydown', onKeydown);

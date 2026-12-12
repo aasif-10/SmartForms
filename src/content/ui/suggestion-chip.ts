@@ -12,6 +12,7 @@ import { logger } from '../../shared/utils/logger';
 
 /** Track active suggestions to prevent duplicates. */
 const activeSuggestions = new Map<HTMLElement, HTMLElement>();
+let activeDropdown: { field: HTMLElement; close: () => void } | undefined;
 
 /**
  * Show an autofill suggestion near a form field.
@@ -139,9 +140,7 @@ function showMultiValueDropdown(
 ): void {
   const shadow = getShadowContainer();
 
-  // Remove any existing dropdown
-  const existingDropdown = shadow.querySelector('.sf-multi-dropdown');
-  if (existingDropdown) existingDropdown.remove();
+  activeDropdown?.close();
 
   const dropdown = document.createElement('div');
   dropdown.className = 'sf-overlay sf-multi-dropdown';
@@ -168,7 +167,7 @@ function showMultiValueDropdown(
     item.addEventListener('click', (e) => {
       e.stopPropagation();
       onAccept(sv);
-      dropdown.remove();
+      close();
       dismissWithAnimation(parentChip, targetField as HTMLInputElement, onDismiss);
     });
 
@@ -176,7 +175,7 @@ function showMultiValueDropdown(
       if (e.key === 'Enter') {
         e.preventDefault();
         onAccept(sv);
-        dropdown.remove();
+        close();
         dismissWithAnimation(parentChip, targetField as HTMLInputElement, onDismiss);
       }
     });
@@ -187,20 +186,24 @@ function showMultiValueDropdown(
   shadow.appendChild(dropdown);
   positionNearElement(dropdown, parentChip, { top: 4 });
 
-  // Close dropdown on outside click
-  const closeDropdown = (e: Event) => {
-    if (!dropdown.contains(e.target as Node)) {
-      dropdown.remove();
-      document.removeEventListener('click', closeDropdown);
-    }
+  const close = () => {
+    clearTimeout(listenerTimer);
+    document.removeEventListener('click', onOutsideClick);
+    dropdown.remove();
+    activeDropdown = undefined;
   };
-  setTimeout(() => document.addEventListener('click', closeDropdown), 0);
+  const onOutsideClick = (e: Event) => {
+    if (!e.composedPath().includes(dropdown)) close();
+  };
+  const listenerTimer = setTimeout(() => document.addEventListener('click', onOutsideClick), 0);
+  activeDropdown = { field: targetField, close };
 }
 
 /**
  * Hide the suggestion for a field.
  */
 export function hideSuggestion(field: HTMLElement): void {
+  if (activeDropdown?.field === field) activeDropdown.close();
   const existing = activeSuggestions.get(field);
   if (existing) {
     removeFromShadow(existing);
@@ -212,9 +215,10 @@ export function hideSuggestion(field: HTMLElement): void {
  * Hide all active suggestions.
  */
 export function hideAllSuggestions(): void {
+  activeDropdown?.close();
   for (const chip of activeSuggestions.values()) {
-  removeFromShadow(chip);
-}
+    removeFromShadow(chip);
+  }
   activeSuggestions.clear();
 }
 
@@ -228,8 +232,8 @@ function dismissWithAnimation(
 ): void {
   element.classList.add('sf-exiting');
   setTimeout(() => {
-    removeFromShadow(element);
-    activeSuggestions.delete(field);
+    if (activeSuggestions.get(field) !== element) return;
+    hideSuggestion(field);
     onDismiss();
   }, 150);
 }

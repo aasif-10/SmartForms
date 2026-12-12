@@ -117,8 +117,6 @@ async function handleMessage(message: ExtensionMessage): Promise<ExtensionRespon
     case 'UPDATE_SETTINGS': {
       const updates = payload as Partial<ExtensionSettings>;
       await chromeStorage.updateSettings(updates ?? {});
-      // Broadcast settings change to all content scripts
-      broadcastToContentScripts({ type: 'UPDATE_SETTINGS', payload: updates });
       return { success: true };
     }
 
@@ -146,24 +144,6 @@ async function handleMessage(message: ExtensionMessage): Promise<ExtensionRespon
 
     default:
       return { success: false, error: `Unknown message type: ${message.type}` };
-  }
-}
-
-/**
- * Broadcast a message to all content scripts.
- */
-async function broadcastToContentScripts(message: ExtensionMessage): Promise<void> {
-  try {
-    const tabs = await chrome.tabs.query({});
-    for (const tab of tabs) {
-      if (tab.id) {
-        chrome.tabs.sendMessage(tab.id, message).catch(() => {
-          // Tab may not have content script — ignore
-        });
-      }
-    }
-  } catch {
-    // Broadcasting failed — non-critical
   }
 }
 
