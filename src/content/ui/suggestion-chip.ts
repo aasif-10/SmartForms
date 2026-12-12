@@ -302,8 +302,9 @@ function dismissWithAnimation(
   if (openDropdown?.field === field) closeDropdown();
   element.classList.add('sf-exiting');
   setTimeout(() => {
-    removeFromShadow(element);
-    if (activeSuggestions.get(field) === element) activeSuggestions.delete(field);
+    // A newer chip may have replaced this one during the animation
+    if (activeSuggestions.get(field) !== element) return;
+    hideSuggestion(field);
     onDismiss();
   }, 150);
 }

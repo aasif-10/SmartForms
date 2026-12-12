@@ -1,169 +1,141 @@
-/**
- * SmartForm Saver — Content Script Entry Point
- *
- * Bootstraps the extension's content script on the page.
- * Coordinates field detection, classification, autofill, and save prompts.
- *
- * Flow:
- * 1. Check if extension is enabled
- * 2. Load custom mappings and settings
- * 3. Detect existing form fields
- * 4. Start MutationObserver for dynamic fields
- * 5. Process each field: classify → autofill → attach save prompt
- */
+/** Keep existing and dynamically added form fields aligned with extension storage. */
 
-import type {
-  ExtensionMessage,
-  ExtensionResponse,
-  ExtensionSettings,
-  FieldOverride,
-} from '../shared/types';
+import type { ExtensionSettings, FieldOverride } from '../shared/types';
 import { DEFAULT_SETTINGS } from '../shared/types';
-import { detectFields } from './field-detector';
-import { startObserving, stopObserving } from './observer';
-import { processFieldForAutofill } from './autofill';
-import { attachSavePrompt } from './save-prompt';
-import { destroyShadowContainer } from './ui/shadow-container';
+import { KEYS as STORAGE_KEYS } from '../shared/storage/chrome-storage';
 import { isExcludedDomain } from '../shared/utils/excluded-domains';
 import { logger } from '../shared/utils/logger';
+import { detectFields } from './field-detector';
+import { startObserving, stopObserving } from './observer';
+import { cleanupField, processFieldForAutofill } from './autofill';
+import { attachSavePrompt, detachSavePrompt } from './save-prompt';
+import { destroyShadowContainer } from './ui/shadow-container';
 
-let isInitialized = false;
+const hostname = window.location.hostname;
+const fields = new Map<HTMLElement, AbortController>();
+const changedDuringLoad = new Set<string>();
 let customMappings: FieldOverride[] = [];
 let settings: ExtensionSettings = { ...DEFAULT_SETTINGS };
-let hostname = '';
+let initialized = false;
+let disposed = false;
 
-/**
- * Initialize the content script.
- */
-async function initialize(): Promise<void> {
-  if (isInitialized) return;
-
-  hostname = window.location.hostname;
-  logger.info(`Initializing SmartForm Saver on ${hostname}`);
-
-  // Load settings
-  try {
-    const settingsResp = await sendMessage<ExtensionSettings>({
-      type: 'GET_SETTINGS',
-    });
-    if (settingsResp.success && settingsResp.data) {
-      settings = settingsResp.data;
-      logger.setLevel(settings.logLevel);
-    }
-  } catch {
-    logger.warn('Failed to load settings, using defaults');
-  }
-
-  // Check if extension is enabled
-  if (!settings.enabled) {
-    logger.info('Extension is disabled, stopping');
-    return;
-  }
-
-  if (isExcludedDomain(hostname, settings.excludedDomains)) {
-    logger.debug('Extension is paused on this site');
-    return;
-  }
-
-  // Load custom mappings
-  try {
-    const mappingsResp = await sendMessage<FieldOverride[]>({
-      type: 'GET_CUSTOM_MAPPINGS',
-    });
-    if (mappingsResp.success && mappingsResp.data) {
-      customMappings = mappingsResp.data;
-    }
-  } catch {
-    logger.warn('Failed to load custom mappings');
-  }
-
-  // Process initial fields
-  const initialFields = detectFields();
-  await processFields(initialFields);
-  if (!settings.enabled || isExcludedDomain(hostname, settings.excludedDomains)) return;
-
-  // Start observing for dynamic fields
-  startObserving(async (newFields) => {
-    logger.debug(`Observer detected ${newFields.length} new fields`);
-    await processFields(newFields);
-  });
-
-  isInitialized = true;
-  logger.info('SmartForm Saver initialized successfully');
+function detachField(field: HTMLElement, controller: AbortController): void {
+  controller.abort();
+  cleanupField(field);
+  detachSavePrompt(field);
+  fields.delete(field);
 }
 
-/**
- * Process a batch of form fields.
- */
-async function processFields(fields: HTMLElement[]): Promise<void> {
-  if (!settings.enabled || isExcludedDomain(hostname, settings.excludedDomains)) return;
+function processFields(added: HTMLElement[]): void {
+  if (
+    disposed ||
+    !settings.enabled ||
+    isExcludedDomain(hostname, settings.excludedDomains)
+  ) {
+    return;
+  }
 
-  for (const field of fields) {
-    try {
-      // Process for autofill (classify + show suggestions)
-      if (settings.showAutofillSuggestions) {
-        await processFieldForAutofill(field, customMappings, hostname);
-      }
+  for (const [field, controller] of fields) {
+    if (!field.isConnected) detachField(field, controller);
+  }
 
-      // Attach save prompt behavior
-      if (settings.askBeforeSaving) {
-        attachSavePrompt(field, customMappings, hostname);
-      }
-    } catch (err) {
-      logger.error('Error processing field', err);
-      // Continue processing other fields
+  for (const field of added) {
+    if (!field.isConnected || fields.has(field)) continue;
+
+    const controller = new AbortController();
+    fields.set(field, controller);
+
+    if (settings.askBeforeSaving) {
+      attachSavePrompt(field, customMappings, hostname);
+    }
+
+    if (settings.showAutofillSuggestions) {
+      void processFieldForAutofill(
+        field,
+        customMappings,
+        hostname,
+        controller.signal,
+      ).catch(error => {
+        if (!controller.signal.aborted) logger.error('Error processing field', error);
+      });
     }
   }
 }
 
-/**
- * Clean up the content script.
- */
 function cleanup(): void {
   stopObserving();
+  for (const [field, controller] of fields) detachField(field, controller);
   destroyShadowContainer();
-  isInitialized = false;
-  logger.info('SmartForm Saver cleaned up');
 }
 
-// ─── Message Helper ──────────────────────────────────────────────────
+function refreshFields(): void {
+  cleanup();
+  if (
+    !settings.enabled ||
+    isExcludedDomain(hostname, settings.excludedDomains) ||
+    (!settings.showAutofillSuggestions && !settings.askBeforeSaving)
+  ) return;
 
-function sendMessage<T>(message: ExtensionMessage): Promise<ExtensionResponse<T>> {
-  return new Promise((resolve) => {
-    chrome.runtime.sendMessage(message, (response: ExtensionResponse<T>) => {
-      if (chrome.runtime.lastError) {
-        resolve({ success: false, error: chrome.runtime.lastError.message });
-      } else {
-        resolve(response ?? { success: false, error: 'No response' });
-      }
-    });
-  });
+  startObserving(processFields);
+  processFields(detectFields());
 }
 
-// ─── Listen for settings updates from popup/options ──────────────────
+function applyConfiguration(changes: Record<string, chrome.storage.StorageChange>, area: string): void {
+  if (area !== 'local' || disposed) return;
+  const settingsChange = changes[STORAGE_KEYS.SETTINGS];
+  const mappingsChange = changes[STORAGE_KEYS.MAPPINGS];
+  if (!settingsChange && !mappingsChange) return;
 
-chrome.runtime.onMessage.addListener((message: ExtensionMessage) => {
-  if (message.type === 'UPDATE_SETTINGS') {
-    const updates = message.payload as Partial<ExtensionSettings>;
-    settings = { ...settings, ...updates };
-
-    if (!settings.enabled) {
-      cleanup();
-    } else if (!isInitialized) {
-      initialize();
-    }
+  const previous = settings;
+  if (settingsChange) {
+    if (!initialized) changedDuringLoad.add(STORAGE_KEYS.SETTINGS);
+    settings = { ...DEFAULT_SETTINGS, ...settingsChange.newValue as Partial<ExtensionSettings> | undefined };
+    logger.setLevel(settings.logLevel);
   }
-});
-
-// ─── Bootstrap ──────────────────────────────────────────────────────
-
-// Wait for DOM to be ready
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', () => initialize());
-} else {
-  // Small delay to let frameworks finish rendering
-  setTimeout(() => initialize(), 300);
+  if (mappingsChange) {
+    if (!initialized) changedDuringLoad.add(STORAGE_KEYS.MAPPINGS);
+    customMappings = (mappingsChange.newValue as FieldOverride[] | undefined) ?? [];
+  }
+  if (initialized && (
+    mappingsChange ||
+    previous.enabled !== settings.enabled ||
+    isExcludedDomain(hostname, previous.excludedDomains) !== isExcludedDomain(hostname, settings.excludedDomains) ||
+    previous.showAutofillSuggestions !== settings.showAutofillSuggestions ||
+    previous.askBeforeSaving !== settings.askBeforeSaving
+  )) {
+    refreshFields();
+  }
 }
 
-// Cleanup on page unload
-window.addEventListener('unload', cleanup);
+async function initialize(): Promise<void> {
+  try {
+    const stored = await chrome.storage.local.get([STORAGE_KEYS.SETTINGS, STORAGE_KEYS.MAPPINGS]);
+    if (!changedDuringLoad.has(STORAGE_KEYS.SETTINGS)) {
+      settings = { ...DEFAULT_SETTINGS, ...stored[STORAGE_KEYS.SETTINGS] as Partial<ExtensionSettings> | undefined };
+    }
+    if (!changedDuringLoad.has(STORAGE_KEYS.MAPPINGS)) {
+      customMappings = (stored[STORAGE_KEYS.MAPPINGS] as FieldOverride[] | undefined) ?? [];
+    }
+  } catch {
+    logger.warn('Failed to load extension configuration, using available settings');
+  }
+  if (disposed) return;
+  changedDuringLoad.clear();
+  initialized = true;
+  logger.setLevel(settings.logLevel);
+  refreshFields();
+}
+
+chrome.storage.onChanged.addListener(applyConfiguration);
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', () => void initialize(), { once: true });
+} else {
+  setTimeout(() => void initialize(), 300);
+}
+
+window.addEventListener('unload', () => {
+  disposed = true;
+  chrome.storage.onChanged.removeListener(applyConfiguration);
+  cleanup();
+}, { once: true });

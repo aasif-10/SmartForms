@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DEFAULT_SETTINGS } from '../shared/types';
-import type { ExtensionMessage } from '../shared/types';
 
 const { detectFields, startObserving } = vi.hoisted(() => ({
   detectFields: vi.fn(() => []),
@@ -22,29 +21,24 @@ afterEach(() => {
 });
 
 async function start(excludedDomains: string[]) {
-  const sendMessage = vi.fn((message: ExtensionMessage, reply: (result: object) => void) => {
-    reply({
-      success: true,
-      data: message.type === 'GET_SETTINGS' ? { ...DEFAULT_SETTINGS, excludedDomains } : [],
-    });
-  });
-  vi.stubGlobal('chrome', { runtime: { sendMessage, onMessage: { addListener: vi.fn() } } });
+  const get = vi.fn(async () => ({ sf_settings: { ...DEFAULT_SETTINGS, excludedDomains }, sf_mappings: [] }));
+  vi.stubGlobal('chrome', { storage: {
+    local: { get },
+    onChanged: { addListener: vi.fn(), removeListener: vi.fn() },
+  } });
   await import('../content/content');
   document.dispatchEvent(new Event('DOMContentLoaded'));
   await vi.advanceTimersByTimeAsync(300);
-  return sendMessage;
 }
 
-it('does not load mappings or process fields on a paused hostname', async () => {
-  const send = await start([window.location.hostname]);
-  expect(send.mock.calls.map(([message]) => message.type)).toEqual(['GET_SETTINGS']);
+it('does not observe or process fields on a paused hostname', async () => {
+  await start([window.location.hostname]);
   expect(detectFields).not.toHaveBeenCalled();
   expect(startObserving).not.toHaveBeenCalled();
 });
 
 it('continues form detection outside the paused domains', async () => {
-  const send = await start(['different.example']);
-  expect(send.mock.calls.map(([message]) => message.type)).toEqual(['GET_SETTINGS', 'GET_CUSTOM_MAPPINGS']);
+  await start(['different.example']);
   expect(detectFields).toHaveBeenCalledOnce();
   expect(startObserving).toHaveBeenCalledOnce();
 });

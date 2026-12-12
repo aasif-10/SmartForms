@@ -318,8 +318,8 @@ function dismissSaveDialog(
     dismissTimers.delete(field);
   }
   setTimeout(() => {
-    removeFromShadow(dialog);
-    activeDialogs.delete(field);
+    if (activeDialogs.get(field) !== dialog) return;
+    hideSaveDialog(field);
     callback();
   }, 150);
 }

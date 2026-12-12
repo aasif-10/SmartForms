@@ -23,7 +23,7 @@ import { generateId } from '../utils/id';
 import { normalizeExcludedDomains } from '../utils/excluded-domains';
 import { logger } from '../utils/logger';
 
-const KEYS = {
+export const KEYS = {
   VALUES: 'sf_values',
   MAPPINGS: 'sf_mappings',
   SETTINGS: 'sf_settings',
