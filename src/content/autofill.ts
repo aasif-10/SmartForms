@@ -23,7 +23,12 @@ import { classifyField } from '../shared/classifier/field-classifier';
 import { splitFullName } from '../shared/classifier/name-resolver';
 import { FIELD_TAXONOMY } from '../shared/constants/taxonomy';
 import { isSensitiveElement } from '../shared/constants/sensitive';
-import { showSuggestion, hideSuggestion } from './ui/suggestion-chip';
+import {
+  showSuggestion,
+  hideSuggestion,
+  hasOpenSuggestionDropdown,
+  openSuggestionDropdown,
+} from './ui/suggestion-chip';
 import { logger } from '../shared/utils/logger';
 
 /** Track fields with active autofill behavior. */
@@ -134,6 +139,8 @@ export async function processFieldForAutofill(
   const onBlur = () => {
     // Delay to allow click on suggestion
     blurTimer = setTimeout(() => {
+      // Keep the chip while focus is inside its dropdown
+      if (hasOpenSuggestionDropdown(inputEl)) return;
       hideSuggestion(inputEl);
     }, 200);
   };
@@ -141,18 +148,28 @@ export async function processFieldForAutofill(
   const onKeydown = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
       hideSuggestion(inputEl);
+    } else if (e.key === 'ArrowDown' && openSuggestionDropdown(inputEl)) {
+      // Only block the key if a dropdown actually opened
+      e.preventDefault();
     }
+  };
+
+  // Clearing the field (e.g. with Backspace) brings the suggestion back
+  const onInput = () => {
+    if (getFieldValue(inputEl).trim() === '') onFocus();
   };
 
   inputEl.addEventListener('focus', onFocus);
   inputEl.addEventListener('blur', onBlur);
   inputEl.addEventListener('keydown', onKeydown);
+  inputEl.addEventListener('input', onInput);
 
   const cleanup = () => {
     clearTimeout(blurTimer);
     inputEl.removeEventListener('focus', onFocus);
     inputEl.removeEventListener('blur', onBlur);
     inputEl.removeEventListener('keydown', onKeydown);
+    inputEl.removeEventListener('input', onInput);
     hideSuggestion(inputEl);
   };
 
