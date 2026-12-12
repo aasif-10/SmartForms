@@ -391,6 +391,16 @@ body {
   gap: 2px;
 }
 
+.sf-copy-feedback {
+  color: var(--sf-danger);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.sf-copy-feedback:empty {
+  display: none;
+}
+
 .sf-value-actions-editing {
   display: flex;
   gap: 6px;
