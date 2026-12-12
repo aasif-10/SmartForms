@@ -45,7 +45,7 @@ it('shows success feedback only after the clipboard write succeeds', async () =>
 
   expect(writeText).toHaveBeenCalledWith('Ada Lovelace');
   await screen.findByText('Copied!');
-  expect(screen.getByRole('status')).toHaveTextContent('Copied!');
+  expect(screen.getByRole('status').textContent).toContain('Copied!');
 });
 
 it('shows accessible failure feedback when the clipboard write rejects', async () => {
@@ -60,7 +60,7 @@ it('shows accessible failure feedback when the clipboard write rejects', async (
 
   await screen.findByText('Unable to copy. Please try again.');
   const status = screen.getByRole('status');
-  expect(status).toHaveAttribute('aria-live', 'polite');
-  expect(status).toHaveTextContent('Unable to copy. Please try again.');
-  expect(status).not.toHaveTextContent('Copied!');
+  expect(status.getAttribute('aria-live')).toBe('polite');
+  expect(status.textContent).toContain('Unable to copy. Please try again.');
+  expect(status.textContent).not.toContain('Copied!');
 });
