@@ -44,7 +44,8 @@ it('shows success feedback only after the clipboard write succeeds', async () =>
   fireEvent.click(screen.getByRole('button', { name: 'Copy Full Name' }));
 
   expect(writeText).toHaveBeenCalledWith('Ada Lovelace');
-  expect(await screen.findByRole('status')).toHaveTextContent('Copied!');
+  await screen.findByText('Copied!');
+  expect(screen.getByRole('status')).toHaveTextContent('Copied!');
 });
 
 it('shows accessible failure feedback when the clipboard write rejects', async () => {
@@ -57,7 +58,8 @@ it('shows accessible failure feedback when the clipboard write rejects', async (
   renderCard();
   fireEvent.click(screen.getByRole('button', { name: 'Copy Full Name' }));
 
-  const status = await screen.findByRole('status');
+  await screen.findByText('Unable to copy. Please try again.');
+  const status = screen.getByRole('status');
   expect(status).toHaveAttribute('aria-live', 'polite');
   expect(status).toHaveTextContent('Unable to copy. Please try again.');
   expect(status).not.toHaveTextContent('Copied!');
