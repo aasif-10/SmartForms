@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { CustomMappings } from './CustomMappings';
 import { useSettings } from '../popup/hooks/useSettings';
 import { useStorage } from '../popup/hooks/useStorage';
 import { SettingsPanel } from '../popup/components/SettingsPanel';
@@ -7,7 +8,7 @@ import { SavedValuesList } from '../popup/components/SavedValuesList';
 import { AddValueForm } from '../popup/components/AddValueForm';
 import { SearchBar } from '../popup/components/SearchBar';
 
-type Section = 'saved' | 'add' | 'settings' | 'data';
+type Section = 'saved' | 'add' | 'settings' | 'data' | 'mappings';
 
 export const App: React.FC = () => {
   const [section, setSection] = useState<Section>('settings');
@@ -53,6 +54,12 @@ export const App: React.FC = () => {
             onClick={() => setSection('data')}
           >
             💾 Import & Export
+          </button>
+          <button
+            className={`sf-sidebar-item ${section === 'mappings' ? 'active' : ''}`}
+            onClick={() => setSection('mappings')}
+          >
+            Custom Mappings
           </button>
         </nav>
 
@@ -115,6 +122,7 @@ export const App: React.FC = () => {
               />
             </div>
           )}
+          {section === 'mappings' && <CustomMappings />}
         </main>
       </div>
     </div>
