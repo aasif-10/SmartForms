@@ -208,12 +208,13 @@ function getShadowStyles(): string {
       color: #94a3b8;
       background: rgba(100, 116, 139, 0.15);
       border: 1px solid rgba(100, 116, 139, 0.3);
-      padding: 2px 6px;
+      padding: 4px 10px;
+      min-height: 24px;
       border-radius: 4px;
       cursor: pointer;
       display: inline-flex;
       align-items: center;
-      margin-top: 2px;
+      margin-top: 4px;
       font-family: inherit;
       transition: all 0.15s;
     }
@@ -383,7 +384,8 @@ function getShadowStyles(): string {
       transition: background 0.12s;
     }
 
-    .sf-multi-item:hover {
+    .sf-multi-item:hover,
+    .sf-multi-item:focus-visible {
       background: rgba(6, 182, 212, 0.12);
     }
 
