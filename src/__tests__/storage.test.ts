@@ -5,7 +5,7 @@
  */
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import type { SavedValue, ExportData, SemanticField } from '../shared/types';
+import type { SavedValue, ExportData, SemanticField, FieldOverride } from '../shared/types';
 import { EXPORT_VERSION } from '../shared/types';
 
 // ─── Mock chrome.storage.local ───────────────────────────────────────
@@ -242,6 +242,48 @@ describe('ChromeStorageService', () => {
     });
   });
 
+  // ─── Custom Mappings ──────────────────────────────────────────
+
+  describe('Custom Mappings', () => {
+    const mapping: FieldOverride = {
+      id: 'mapping-1',
+      pattern: 'contact email',
+      semanticField: 'email',
+      hostname: 'example.com',
+      createdAt: 1000,
+    };
+
+    it('returns an empty array when no custom mappings exist', async () => {
+      expect(await chromeStorage.getCustomMappings()).toEqual([]);
+    });
+
+    it('saves and retrieves a custom mapping', async () => {
+      await chromeStorage.saveCustomMapping(mapping);
+
+      expect(await chromeStorage.getCustomMappings()).toEqual([mapping]);
+    });
+
+    it('replaces an existing mapping for the same pattern and hostname', async () => {
+      await chromeStorage.saveCustomMapping(mapping);
+
+      const updated: FieldOverride = {
+        ...mapping,
+        id: 'mapping-2',
+        semanticField: 'phone',
+      };
+
+      await chromeStorage.saveCustomMapping(updated);
+
+      expect(await chromeStorage.getCustomMappings()).toEqual([updated]);
+    });
+
+    it('deletes a custom mapping by ID', async () => {
+      await chromeStorage.saveCustomMapping(mapping);
+      await chromeStorage.deleteCustomMapping(mapping.id);
+
+      expect(await chromeStorage.getCustomMappings()).toEqual([]);
+    });
+  });
   // ─── Clear All ─────────────────────────────────────────────────
 
   describe('Clear All', () => {

@@ -18,7 +18,7 @@ import type {
   ExtensionMessage,
   ExtensionResponse,
 } from '../shared/types';
-import { extractFieldMetadata, getSiblingFieldLabels } from './field-detector';
+import { detectFields, extractFieldMetadata, getSiblingFieldLabels } from './field-detector';
 import { classifyField } from '../shared/classifier/field-classifier';
 import { splitFullName } from '../shared/classifier/name-resolver';
 import { FIELD_TAXONOMY } from '../shared/constants/taxonomy';
@@ -279,6 +279,93 @@ async function getInferredValues(field: string): Promise<SavedValue[]> {
   return [];
 }
 
+
+/**
+ * Fill empty, visible, non-sensitive fields using high-confidence saved values.
+ */
+export async function fillEntireForm(
+  customMappings: FieldOverride[],
+  hostname: string,
+  threshold: number,
+): Promise<number> {
+  const elements = detectFields();
+  let filledCount = 0;
+
+  for (const element of elements) {
+    if (!element.isConnected || isSensitiveElement(element)) continue;
+
+    if (
+      element instanceof HTMLInputElement &&
+      !['text', 'email', 'tel', 'url', 'search', 'number', 'date'].includes(element.type)
+    ) continue;
+
+    if (getFieldValue(element).trim() !== '') continue;
+
+    const metadata = extractFieldMetadata(element);
+    const classifications = classifyField(
+      metadata,
+      customMappings,
+      hostname,
+      getSiblingFieldLabels(element),
+    );
+
+    const bestMatch = classifications[0];
+    if (!bestMatch || bestMatch.confidence < threshold) continue;
+
+    let values: SavedValue[] = [];
+
+    try {
+      const response = await sendMessage<SavedValue[]>({
+        type: 'GET_VALUES_FOR_FIELD',
+        payload: { field: bestMatch.field },
+      });
+
+      if (response.success && response.data) {
+        values = response.data;
+      }
+
+      if (values.length === 0) {
+        values = await getInferredValues(bestMatch.field);
+      }
+    } catch (error) {
+      logger.error('Failed to retrieve value for bulk autofill', error);
+      continue;
+    }
+
+    if (!element.isConnected || isSensitiveElement(element)) continue;
+    if (getFieldValue(element).trim() !== '') continue;
+
+    const value = values[0];
+    if (!value?.value) continue;
+
+    if (
+      element instanceof HTMLSelectElement &&
+      !Array.from(element.options).some(option => option.value === value.value)
+    ) continue;
+
+    setFieldValue(element, value.value);
+
+    if (getFieldValue(element) !== value.value) continue;
+
+    filledCount++;
+
+    if (!value.id.startsWith('inferred-')) {
+      void sendMessage({
+        type: 'UPDATE_VALUE',
+        payload: {
+          id: value.id,
+          updates: {
+            lastUsedAt: Date.now(),
+            usageCount: value.usageCount + 1,
+          },
+        },
+      });
+    }
+  }
+
+  logger.info(`Fill Entire Form completed: ${filledCount} fields filled`);
+  return filledCount;
+}
 /**
  * Get classifications for a field (if already processed).
  */

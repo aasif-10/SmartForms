@@ -189,7 +189,8 @@ export type MessageType =
   | 'IMPORT_DATA'
   | 'CLEAR_ALL_DATA'
   | 'CLASSIFY_FIELD'
-  | 'GET_SUGGESTIONS';
+  | 'GET_SUGGESTIONS'
+  | 'FILL_FORM';
 
 export interface ExtensionMessage {
   type: MessageType;
