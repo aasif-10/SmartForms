@@ -21,7 +21,46 @@ export const App: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const storage = useStorage();
   const { settings, updateSettings } = useSettings();
+  const [isFilling, setIsFilling] = useState(false);
+  const [fillMessage, setFillMessage] = useState('');
 
+
+  const handleFillEntireForm = async () => {
+    setIsFilling(true);
+    setFillMessage('');
+
+    try {
+      const [tab] = await chrome.tabs.query({
+        active: true,
+        currentWindow: true,
+      });
+
+      if (!tab.id) {
+        setFillMessage('No active tab found.');
+        return;
+      }
+
+      const response = await chrome.tabs.sendMessage(tab.id, {
+        type: 'FILL_FORM',
+      });
+
+      if (!response?.success) {
+        setFillMessage(response?.error ?? 'Could not fill this page.');
+        return;
+      }
+
+      const count = response.data?.count ?? 0;
+      setFillMessage(
+        count > 0
+          ? `Successfully filled ${count} field${count === 1 ? '' : 's'}.`
+          : 'No eligible empty fields found.',
+      );
+    } catch {
+      setFillMessage('Cannot access this page. Try refreshing it first.');
+    } finally {
+      setIsFilling(false);
+    }
+  };
   const handleEdit = async (id: string, updates: Record<string, unknown>) => {
     await storage.updateValue(id, updates);
   };
@@ -89,6 +128,21 @@ export const App: React.FC = () => {
 
       {/* Content */}
       <main className="sf-popup-content">
+        <div className="sf-fill-form">
+          <button
+            className="sf-btn sf-btn-primary sf-btn-block"
+            onClick={handleFillEntireForm}
+            disabled={isFilling || !settings.enabled}
+          >
+            {isFilling ? 'Filling form...' : 'Fill Entire Form'}
+          </button>
+
+          {fillMessage && (
+            <p className="sf-fill-form-status" role="status">
+              {fillMessage}
+            </p>
+          )}
+        </div>
         {/* Error Banner */}
         {storage.error && (
           <div className="sf-error-banner" role="alert">

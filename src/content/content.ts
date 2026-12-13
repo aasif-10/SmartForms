@@ -1,13 +1,13 @@
 /** Keep existing and dynamically added form fields aligned with extension storage. */
 
-import type { ExtensionSettings, FieldOverride } from '../shared/types';
+import type { ExtensionSettings, FieldOverride, ExtensionMessage, ExtensionResponse } from '../shared/types';
 import { DEFAULT_SETTINGS } from '../shared/types';
 import { KEYS as STORAGE_KEYS } from '../shared/storage/chrome-storage';
 import { isExcludedDomain } from '../shared/utils/excluded-domains';
 import { logger } from '../shared/utils/logger';
 import { detectFields } from './field-detector';
 import { startObserving, stopObserving } from './observer';
-import { cleanupField, processFieldForAutofill } from './autofill';
+import { cleanupField, processFieldForAutofill, fillEntireForm } from './autofill';
 import { attachSavePrompt, detachSavePrompt } from './save-prompt';
 import { destroyShadowContainer } from './ui/shadow-container';
 
@@ -107,6 +107,45 @@ function applyConfiguration(changes: Record<string, chrome.storage.StorageChange
   }
 }
 
+chrome.runtime?.onMessage?.addListener?.(
+  (
+    message: ExtensionMessage,
+    _sender: chrome.runtime.MessageSender,
+    sendResponse: (response: ExtensionResponse) => void,
+  ): boolean => {
+    if (message.type !== 'FILL_FORM') return false;
+
+    void (async () => {
+      try {
+        if (
+          !settings.enabled ||
+          isExcludedDomain(hostname, settings.excludedDomains)
+        ) {
+          sendResponse({
+            success: false,
+            error: 'Autofill is disabled on this page.',
+          });
+          return;
+        }
+
+        const count = await fillEntireForm(
+          customMappings,
+          hostname,
+          settings.autoFillThreshold,
+        );
+
+        sendResponse({ success: true, data: { count } });
+      } catch (error) {
+        sendResponse({
+          success: false,
+          error: error instanceof Error ? error.message : 'Failed to fill form.',
+        });
+      }
+    })();
+
+    return true;
+  },
+);
 async function initialize(): Promise<void> {
   try {
     const stored = await chrome.storage.local.get([STORAGE_KEYS.SETTINGS, STORAGE_KEYS.MAPPINGS]);

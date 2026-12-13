@@ -937,3 +937,14 @@ body {
   gap: 8px;
   justify-content: flex-end;
 }
+
+.sf-fill-form {
+  margin-bottom: 14px;
+}
+
+.sf-fill-form-status {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--sf-text-secondary);
+  text-align: center;
+}
