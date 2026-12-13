@@ -10,27 +10,27 @@
  */
 
 import type { FieldMetadata } from '../shared/types';
-import { isSensitiveElement } from '../shared/constants/sensitive';
+import { isSensitiveElement, isSensitiveText } from '../shared/constants/sensitive';
 import { logger } from '../shared/utils/logger';
+import {
+  CONTROL_SELECTORS,
+  cleanControlText,
+  getControlledListboxIds,
+  isAriaDropdown,
+  isRadioGroupControl,
+  isRadioGroupRepresentative,
+  isRadioInput,
+  getRadioGroupMembers,
+} from './control-utils';
 
 /**
  * Detect all form input fields on the page.
  * Returns only visible, non-sensitive, non-hidden fields.
  */
 export function detectFields(root: ParentNode = document): HTMLElement[] {
-  const selectors = [
-    'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([type="image"]):not([type="file"])',
-    'textarea',
-    'select',
-    // Google Forms specific: contenteditable areas
-    '[contenteditable="true"]',
-    // Google Forms text inputs that may not be standard inputs
-    '[role="textbox"]',
-    '[role="combobox"]',
-    '[role="listbox"]',
-  ];
+  const elements = root.querySelectorAll<HTMLElement>(CONTROL_SELECTORS);
+  const controlledListboxIds = getControlledListboxIds(elements);
 
-  const elements = root.querySelectorAll<HTMLElement>(selectors.join(','));
   const fields: HTMLElement[] = [];
 
   for (const el of elements) {
@@ -40,8 +40,21 @@ export function detectFields(root: ParentNode = document): HTMLElement[] {
     // Skip fields inside our own shadow container
     if (el.closest('#smartform-saver-shadow-host')) continue;
 
+    // Skip popup listboxes owned by a combobox (already represented by the combobox)
+    if (el.getAttribute('role') === 'listbox' && el.id && controlledListboxIds.has(el.id)) {
+      continue;
+    }
+
+    // Deduplicate native radio groups and radios inside ARIA radiogroups
+    if (isRadioInput(el) && !isRadioGroupRepresentative(el)) continue;
+
     // Skip sensitive fields
     if (isSensitiveElement(el)) continue;
+
+    if (isRadioGroupControl(el) || isAriaDropdown(el)) {
+      const groupLabel = findLabel(el);
+      if (groupLabel && isSensitiveText(groupLabel)) continue;
+    }
 
     fields.push(el);
   }
@@ -89,6 +102,12 @@ export function extractFieldMetadata(element: HTMLElement): FieldMetadata {
  * Tries multiple strategies in priority order.
  */
 function findLabel(element: HTMLElement): string {
+  if (isRadioGroupControl(element)) {
+    const groupLabel = findGroupQuestionLabel(element);
+    if (groupLabel) return groupLabel;
+    if (isRadioInput(element)) return '';
+  }
+
   // Strategy 1: Explicit <label for="...">
   const id = element.getAttribute('id');
   if (id) {
@@ -137,6 +156,66 @@ function findLabel(element: HTMLElement): string {
     if (heading && !heading.querySelector('input, textarea, select')) {
       return cleanLabelText(heading.textContent ?? '');
     }
+  }
+
+  // Strategy 7: Fieldset legend fallback
+  const legend = element.closest('fieldset')?.querySelector('legend');
+  if (legend && !legend.querySelector('input, textarea, select')) {
+    return cleanLabelText(legend.textContent ?? '');
+  }
+
+  return '';
+}
+
+/**
+ * Resolve the group-level question label for native radio groups and ARIA radiogroups.
+ */
+function findGroupQuestionLabel(element: HTMLElement): string {
+  const labelledBy = element.getAttribute('aria-labelledby');
+  if (labelledBy) {
+    const text = labelledBy
+      .split(/\s+/)
+      .map((lid) => document.getElementById(lid)?.textContent ?? '')
+      .filter(Boolean)
+      .join(' ');
+    if (text.trim()) return cleanLabelText(text);
+  }
+
+  if (element.getAttribute('role') === 'radiogroup') {
+    const ariaLabel = element.getAttribute('aria-label');
+    if (ariaLabel?.trim()) return cleanControlText(ariaLabel);
+  }
+
+  const fieldset = element.closest('fieldset');
+  const legend = fieldset?.querySelector('legend');
+  if (legend && !legend.querySelector('input, textarea, select, [role="radio"]')) {
+    const text = cleanLabelText(legend.textContent ?? '');
+    if (text) return text;
+  }
+
+  const gformLabel = findGoogleFormsLabel(element);
+  if (gformLabel) return gformLabel;
+
+  // Walk up group containers to locate a question header preceding the radio options
+  let container: HTMLElement | null = element.parentElement;
+  let depth = 0;
+  while (container && depth < 4) {
+    const tag = container.tagName.toLowerCase();
+    if (tag === 'form' || tag === 'body' || container.getAttribute('role') === 'form') break;
+
+    for (const child of container.children) {
+      if (child === element || child.contains(element)) continue;
+      if (child.querySelector('input, textarea, select, [role="radio"]')) continue;
+      if (isLabelLike(child) || child.getAttribute('role') === 'heading') {
+        const text = cleanLabelText(child.textContent ?? '');
+        if (text.length >= 2 && text.length < 150) {
+          return text;
+        }
+      }
+    }
+
+    container = container.parentElement;
+    depth++;
   }
 
   return '';
@@ -264,9 +343,17 @@ export function getSiblingFieldLabels(element: HTMLElement): string[] {
 
   if (!container) return labels;
 
-  const allFields = container.querySelectorAll('input, textarea, select, [role="textbox"]');
+  const allFields = container.querySelectorAll(
+    'input, textarea, select, [role="textbox"], [role="combobox"], [role="listbox"], [role="radiogroup"]',
+  );
+  const ownRadioMembers = isRadioInput(element)
+    ? new Set<Element>(getRadioGroupMembers(element))
+    : null;
+
   for (const field of allFields) {
     if (field === element) continue;
+    if (ownRadioMembers?.has(field)) continue;
+    if (isRadioInput(field) && !isRadioGroupRepresentative(field)) continue;
     const meta = extractFieldMetadata(field as HTMLElement);
     const label = meta.label || meta.ariaLabel || meta.placeholder;
     if (label) labels.push(label);
@@ -298,9 +385,5 @@ function isLabelLike(element: Element): boolean {
 }
 
 function cleanLabelText(text: string): string {
-  return text
-    .replace(/\s+/g, ' ')
-    .replace(/\*/g, '')      // Remove required asterisks
-    .replace(/:\s*$/, '')    // Remove trailing colons
-    .trim();
+  return cleanControlText(text);
 }
