@@ -62,6 +62,19 @@ export interface FieldTaxonomyEntry {
   autocompleteValues?: string[];
 }
 
+// ─── Profiles ──────────────────────────────────────────────────────────
+
+export const DEFAULT_PROFILE_ID = 'default';
+
+/** A user profile grouping saved form values (e.g., Personal, Academic, Work). */
+export interface Profile {
+  id: string;
+  name: string;
+  isDefault?: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
 // ─── Saved Values ──────────────────────────────────────────────────────
 
 /** A user-saved value for a semantic field. */
@@ -70,6 +83,8 @@ export interface SavedValue {
   field: SemanticField;
   value: string;
   label?: string;
+  /** Profile this value belongs to (defaults to DEFAULT_PROFILE_ID). */
+  profileId?: string;
 
   source?: {
     hostname?: string;
@@ -143,6 +158,8 @@ export interface ExtensionSettings {
   enableAIClassification: boolean;
   /** Log level: 'debug' | 'info' | 'warn' | 'error' | 'none' */
   logLevel: 'debug' | 'info' | 'warn' | 'error' | 'none';
+  /** Currently active profile ID for autofill and saving. */
+  activeProfileId: string;
 }
 
 export const DEFAULT_SETTINGS: ExtensionSettings = {
@@ -154,6 +171,7 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   autoFillThreshold: 0.85,
   enableAIClassification: false,
   logLevel: 'warn',
+  activeProfileId: DEFAULT_PROFILE_ID,
 };
 
 // ─── Import / Export ───────────────────────────────────────────────────
@@ -165,8 +183,11 @@ export interface ExportData {
     field: SemanticField;
     value: string;
     label?: string;
+    profileId?: string;
   }>;
   customMappings?: FieldOverride[];
+  profiles?: Profile[];
+  activeProfileId?: string;
 }
 
 export const EXPORT_VERSION = 1;
@@ -180,6 +201,11 @@ export type MessageType =
   | 'SAVE_VALUE'
   | 'UPDATE_VALUE'
   | 'DELETE_VALUE'
+  | 'GET_PROFILES'
+  | 'SAVE_PROFILE'
+  | 'UPDATE_PROFILE'
+  | 'DELETE_PROFILE'
+  | 'SET_ACTIVE_PROFILE'
   | 'GET_SETTINGS'
   | 'UPDATE_SETTINGS'
   | 'GET_CUSTOM_MAPPINGS'

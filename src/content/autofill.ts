@@ -44,7 +44,8 @@ export async function processFieldForAutofill(
   element: HTMLElement,
   customMappings: FieldOverride[],
   hostname: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  activeProfileId?: string,
 ): Promise<FieldClassification[]> {
   // Skip sensitive
   if (signal?.aborted || isSensitiveElement(element)) {
@@ -71,7 +72,10 @@ export async function processFieldForAutofill(
   try {
     const response = await sendMessage<SavedValue[]>({
       type: 'GET_VALUES_FOR_FIELD',
-      payload: { field: bestMatch.field },
+      payload: {
+        field: bestMatch.field,
+        ...(activeProfileId ? { profileId: activeProfileId, includeFallback: true } : {}),
+      },
     });
     if (response.success && response.data) {
       savedValues = response.data;
@@ -87,7 +91,7 @@ export async function processFieldForAutofill(
   let isInferred = false;
 
   if (savedValues.length === 0) {
-    const inferred = await getInferredValues(bestMatch.field);
+    const inferred = await getInferredValues(bestMatch.field, activeProfileId, true);
     if (inferred.length > 0) {
       inferredValues = inferred;
       isInferred = true;
@@ -212,13 +216,21 @@ function handleAcceptSuggestion(
  * Try to derive values from related fields.
  * E.g., full_name → first_name, last_name
  */
-async function getInferredValues(field: string): Promise<SavedValue[]> {
+async function getInferredValues(
+  field: string,
+  activeProfileId?: string,
+  includeFallback = true,
+): Promise<SavedValue[]> {
+  const profilePayload = activeProfileId
+    ? { profileId: activeProfileId, includeFallback }
+    : {};
+
   // If looking for first_name and full_name exists, derive it
   if (field === 'first_name' || field === 'last_name' || field === 'middle_name') {
     try {
       const response = await sendMessage<SavedValue[]>({
         type: 'GET_VALUES_FOR_FIELD',
-        payload: { field: 'full_name' },
+        payload: { field: 'full_name', ...profilePayload },
       });
 
       if (response.success && response.data && response.data.length > 0) {
@@ -236,6 +248,7 @@ async function getInferredValues(field: string): Promise<SavedValue[]> {
             field: field as SavedValue['field'],
             value: inferredValue,
             label: `From "${fullName.value}"`,
+            profileId: fullName.profileId,
             createdAt: fullName.createdAt,
             updatedAt: fullName.updatedAt,
             usageCount: 0,
@@ -252,11 +265,11 @@ async function getInferredValues(field: string): Promise<SavedValue[]> {
     try {
       const firstResp = await sendMessage<SavedValue[]>({
         type: 'GET_VALUES_FOR_FIELD',
-        payload: { field: 'first_name' },
+        payload: { field: 'first_name', ...profilePayload },
       });
       const lastResp = await sendMessage<SavedValue[]>({
         type: 'GET_VALUES_FOR_FIELD',
-        payload: { field: 'last_name' },
+        payload: { field: 'last_name', ...profilePayload },
       });
 
       if (firstResp.success && firstResp.data?.length && lastResp.success && lastResp.data?.length) {
@@ -266,6 +279,7 @@ async function getInferredValues(field: string): Promise<SavedValue[]> {
           field: 'full_name',
           value: combined,
           label: 'Combined from First + Last',
+          profileId: firstResp.data[0].profileId,
           createdAt: Date.now(),
           updatedAt: Date.now(),
           usageCount: 0,
@@ -287,6 +301,7 @@ export async function fillEntireForm(
   customMappings: FieldOverride[],
   hostname: string,
   threshold: number,
+  activeProfileId?: string,
 ): Promise<number> {
   const elements = detectFields();
   let filledCount = 0;
@@ -317,7 +332,10 @@ export async function fillEntireForm(
     try {
       const response = await sendMessage<SavedValue[]>({
         type: 'GET_VALUES_FOR_FIELD',
-        payload: { field: bestMatch.field },
+        payload: {
+          field: bestMatch.field,
+          ...(activeProfileId ? { profileId: activeProfileId, includeFallback: false } : {}),
+        },
       });
 
       if (response.success && response.data) {
@@ -325,7 +343,7 @@ export async function fillEntireForm(
       }
 
       if (values.length === 0) {
-        values = await getInferredValues(bestMatch.field);
+        values = await getInferredValues(bestMatch.field, activeProfileId, !activeProfileId);
       }
     } catch (error) {
       logger.error('Failed to retrieve value for bulk autofill', error);
