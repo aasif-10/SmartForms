@@ -13,16 +13,22 @@ export const SavedValueCard: React.FC<SavedValueCardProps> = ({ value, onEdit, o
   const [isEditing, setIsEditing] = useState(false);
   const [editValue, setEditValue] = useState(value.value);
   const [editLabel, setEditLabel] = useState(value.label ?? '');
-  const [copied, setCopied] = useState(false);
+  const [copyStatus, setCopyStatus] = useState<'idle' | 'success' | 'error'>('idle');
 
   const entry = TAXONOMY_MAP[value.field];
   const fieldLabel = entry?.label ?? value.field;
 
-  const handleCopy = (e: React.MouseEvent) => {
+  const handleCopy = async (e: React.MouseEvent) => {
     e.stopPropagation();
-    navigator.clipboard.writeText(value.value);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
+
+    try {
+      await navigator.clipboard.writeText(value.value);
+      setCopyStatus('success');
+    } catch {
+      setCopyStatus('error');
+    }
+
+    setTimeout(() => setCopyStatus('idle'), 1500);
   };
 
   const handleSave = () => {
@@ -90,13 +96,16 @@ export const SavedValueCard: React.FC<SavedValueCardProps> = ({ value, onEdit, o
       </div>
       <div className="sf-value-actions">
         <button
-          className={`sf-btn-icon ${copied ? 'sf-copied' : ''}`}
+          className={`sf-btn-icon ${copyStatus === 'success' ? 'sf-copied' : ''}`}
           onClick={handleCopy}
           aria-label={`Copy ${fieldLabel}`}
-          title={copied ? 'Copied!' : 'Copy to clipboard'}
+          title={copyStatus === 'success' ? 'Copied!' : 'Copy to clipboard'}
         >
-          {copied ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
+          {copyStatus === 'success' ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
         </button>
+        <span className="sf-copy-feedback" role="status" aria-live="polite">
+          {copyStatus === 'success' ? 'Copied!' : copyStatus === 'error' ? 'Unable to copy. Please try again.' : ''}
+        </span>
         <button
           className="sf-btn-icon"
           onClick={() => setIsEditing(true)}
