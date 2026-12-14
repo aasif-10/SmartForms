@@ -1,19 +1,49 @@
 import React, { useState } from 'react';
+import { DEFAULT_PROFILE_ID } from '../shared/types';
+import { CustomMappings } from './CustomMappings';
+import { ProfilesManager } from './ProfilesManager';
 import { useSettings } from '../popup/hooks/useSettings';
 import { useStorage } from '../popup/hooks/useStorage';
+import { useProfiles } from '../popup/hooks/useProfiles';
 import { SettingsPanel } from '../popup/components/SettingsPanel';
 import { ImportExport } from '../popup/components/ImportExport';
 import { SavedValuesList } from '../popup/components/SavedValuesList';
 import { AddValueForm } from '../popup/components/AddValueForm';
 import { SearchBar } from '../popup/components/SearchBar';
 
-type Section = 'saved' | 'add' | 'settings' | 'data';
+type Section = 'saved' | 'add' | 'settings' | 'data' | 'mappings' | 'profiles';
 
 export const App: React.FC = () => {
   const [section, setSection] = useState<Section>('settings');
   const [searchQuery, setSearchQuery] = useState('');
-  const { settings, updateSettings } = useSettings();
+  const [profileFilter, setProfileFilter] = useState<string>('all');
+  const { settings, updateSettings, setActiveProfile, refreshSettings } = useSettings();
   const storage = useStorage();
+  const profilesState = useProfiles();
+
+  const activeProfileId = settings.activeProfileId || DEFAULT_PROFILE_ID;
+  const filteredValues = profileFilter === 'all'
+    ? storage.values
+    : storage.values.filter((v) => (v.profileId ?? DEFAULT_PROFILE_ID) === profileFilter);
+
+  const handleImport = async (
+    data: Parameters<typeof storage.importData>[0],
+    strategy: 'merge' | 'replace',
+  ) => {
+    const result = await storage.importData(data, strategy);
+    if (result) {
+      await Promise.all([profilesState.refreshProfiles(), refreshSettings()]);
+    }
+    return result;
+  };
+
+  const handleClearAll = async () => {
+    const ok = await storage.clearAll();
+    if (ok) {
+      await Promise.all([profilesState.refreshProfiles(), refreshSettings()]);
+    }
+    return ok;
+  };
 
   return (
     <div className="sf-options">
@@ -54,6 +84,18 @@ export const App: React.FC = () => {
           >
             💾 Import & Export
           </button>
+          <button
+            className={`sf-sidebar-item ${section === 'mappings' ? 'active' : ''}`}
+            onClick={() => setSection('mappings')}
+          >
+            Custom Mappings
+          </button>
+          <button
+            className={`sf-sidebar-item ${section === 'profiles' ? 'active' : ''}`}
+            onClick={() => setSection('profiles')}
+          >
+            👤 Profiles
+          </button>
         </nav>
 
         <main className="sf-options-main">
@@ -84,15 +126,35 @@ export const App: React.FC = () => {
           {section === 'saved' && (
             <div className="sf-options-section">
               <h2 className="sf-section-heading">Saved Information</h2>
+              {profilesState.profiles.length > 0 && (
+                <div className="sf-form-group">
+                  <label className="sf-form-label" htmlFor="sf-options-profile-filter">
+                    Filter by profile
+                  </label>
+                  <select
+                    id="sf-options-profile-filter"
+                    className="sf-form-select"
+                    value={profileFilter}
+                    onChange={(e) => setProfileFilter(e.target.value)}
+                  >
+                    <option value="all">All profiles</option>
+                    {profilesState.profiles.map((p) => (
+                      <option key={p.id} value={p.id}>{p.name}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
               {storage.values.length > 0 && (
                 <SearchBar value={searchQuery} onChange={setSearchQuery} />
               )}
               <SavedValuesList
-                values={storage.values}
+                values={filteredValues}
                 searchQuery={searchQuery}
                 onEdit={(id, updates) => storage.updateValue(id, updates)}
                 onDelete={(id) => storage.deleteValue(id)}
                 onAddClick={() => setSection('add')}
+                profiles={profilesState.profiles}
+                showProfileBadge={profileFilter === 'all'}
               />
             </div>
           )}
@@ -102,6 +164,8 @@ export const App: React.FC = () => {
               <AddValueForm
                 onSave={storage.saveValue}
                 onCancel={() => setSection('saved')}
+                profiles={profilesState.profiles}
+                activeProfileId={activeProfileId}
               />
             </div>
           )}
@@ -110,10 +174,26 @@ export const App: React.FC = () => {
             <div className="sf-options-section">
               <ImportExport
                 onExport={storage.exportData}
-                onImport={storage.importData}
-                onClearAll={storage.clearAll}
+                onImport={handleImport}
+                onClearAll={handleClearAll}
               />
             </div>
+          )}
+          {section === 'mappings' && <CustomMappings />}
+          {section === 'profiles' && (
+            <ProfilesManager
+              profiles={profilesState.profiles}
+              activeProfileId={activeProfileId}
+              values={storage.values}
+              loading={profilesState.loading}
+              error={profilesState.error}
+              onClearError={() => profilesState.setError(null)}
+              onCreateProfile={profilesState.createProfile}
+              onRenameProfile={profilesState.renameProfile}
+              onDeleteProfile={profilesState.deleteProfile}
+              onSetActiveProfile={setActiveProfile}
+              onValuesChanged={storage.refresh}
+            />
           )}
         </main>
       </div>

@@ -22,24 +22,37 @@ export function useSettings() {
   const [settings, setSettings] = useState<ExtensionSettings>({ ...DEFAULT_SETTINGS });
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    (async () => {
-      const resp = await sendMessage<ExtensionSettings>({ type: 'GET_SETTINGS' });
-      if (resp.success && resp.data) {
-        setSettings(resp.data);
-      }
-      setLoading(false);
-    })();
+  const loadSettings = useCallback(async () => {
+    const resp = await sendMessage<ExtensionSettings>({ type: 'GET_SETTINGS' });
+    if (resp.success && resp.data) {
+      setSettings(resp.data);
+    }
+    setLoading(false);
   }, []);
 
+  useEffect(() => {
+    void loadSettings();
+  }, [loadSettings]);
+
   const updateSettings = useCallback(async (updates: Partial<ExtensionSettings>) => {
-    const newSettings = { ...settings, ...updates };
-    setSettings(newSettings);
-    await sendMessage<void>({
+    const response = await sendMessage<void>({
       type: 'UPDATE_SETTINGS',
       payload: updates,
     });
-  }, [settings]);
+    if (!response.success) return false;
+    setSettings(previous => ({ ...previous, ...updates }));
+    return true;
+  }, []);
 
-  return { settings, loading, updateSettings };
+  const setActiveProfile = useCallback(async (profileId: string) => {
+    const response = await sendMessage<void>({
+      type: 'SET_ACTIVE_PROFILE',
+      payload: { profileId },
+    });
+    if (!response.success) return false;
+    setSettings(previous => ({ ...previous, activeProfileId: profileId }));
+    return true;
+  }, []);
+
+  return { settings, loading, updateSettings, setActiveProfile, refreshSettings: loadSettings };
 }

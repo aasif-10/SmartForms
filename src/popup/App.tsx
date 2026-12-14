@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
+import { DEFAULT_PROFILE_ID } from '../shared/types';
 import { useStorage } from './hooks/useStorage';
 import { useSettings } from './hooks/useSettings';
+import { useProfiles } from './hooks/useProfiles';
 import { SearchBar } from './components/SearchBar';
 import { SavedValuesList } from './components/SavedValuesList';
 import { AddValueForm } from './components/AddValueForm';
@@ -19,15 +21,89 @@ type Tab = 'saved' | 'add' | 'settings';
 export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<Tab>('saved');
   const [searchQuery, setSearchQuery] = useState('');
+  const [showAllProfiles, setShowAllProfiles] = useState(false);
   const storage = useStorage();
-  const { settings, updateSettings } = useSettings();
+  const { settings, updateSettings, setActiveProfile, refreshSettings } = useSettings();
+  const { profiles, refreshProfiles } = useProfiles();
+  const [isFilling, setIsFilling] = useState(false);
+  const [fillMessage, setFillMessage] = useState('');
 
+  const activeProfileId = settings.activeProfileId || DEFAULT_PROFILE_ID;
+  const activeProfileName =
+    profiles.find((p) => p.id === activeProfileId)?.name ?? 'Personal';
+  const visibleValues = showAllProfiles
+    ? storage.values
+    : storage.values.filter((v) => (v.profileId ?? DEFAULT_PROFILE_ID) === activeProfileId);
+
+
+  const handleFillEntireForm = async () => {
+    setIsFilling(true);
+    setFillMessage('');
+
+    try {
+      const [tab] = await chrome.tabs.query({
+        active: true,
+        currentWindow: true,
+      });
+
+      if (!tab.id) {
+        setFillMessage('No active tab found.');
+        return;
+      }
+
+      const response = await chrome.tabs.sendMessage(tab.id, {
+        type: 'FILL_FORM',
+      });
+
+      if (!response?.success) {
+        setFillMessage(response?.error ?? 'Could not fill this page.');
+        return;
+      }
+
+      const count = response.data?.count ?? 0;
+      setFillMessage(
+        count > 0
+          ? `Successfully filled ${count} field${count === 1 ? '' : 's'}.`
+          : 'No eligible empty fields found.',
+      );
+    } catch {
+      setFillMessage('Cannot access this page. Try refreshing it first.');
+    } finally {
+      setIsFilling(false);
+    }
+  };
   const handleEdit = async (id: string, updates: Record<string, unknown>) => {
     await storage.updateValue(id, updates);
   };
 
   const handleDelete = async (id: string) => {
     await storage.deleteValue(id);
+  };
+
+  const handleProfileChange = async (nextProfileId: string) => {
+    const ok = await setActiveProfile(nextProfileId);
+    if (!ok) {
+      storage.setError('Failed to switch profile');
+    }
+  };
+
+  const handleImport = async (
+    data: Parameters<typeof storage.importData>[0],
+    strategy: 'merge' | 'replace',
+  ) => {
+    const result = await storage.importData(data, strategy);
+    if (result) {
+      await Promise.all([refreshProfiles(), refreshSettings()]);
+    }
+    return result;
+  };
+
+  const handleClearAll = async () => {
+    const ok = await storage.clearAll();
+    if (ok) {
+      await Promise.all([refreshProfiles(), refreshSettings()]);
+    }
+    return ok;
   };
 
   return (
@@ -52,6 +128,28 @@ export const App: React.FC = () => {
           )}
         </div>
       </header>
+
+      {/* Active Profile Bar */}
+      {profiles.length > 0 && (
+        <div className="sf-profile-bar">
+          <label className="sf-profile-bar-label" htmlFor="sf-popup-profile-select">
+            Profile
+          </label>
+          <select
+            id="sf-popup-profile-select"
+            className="sf-profile-select"
+            value={activeProfileId}
+            onChange={(e) => void handleProfileChange(e.target.value)}
+            aria-label="Active profile"
+          >
+            {profiles.map((profile) => (
+              <option key={profile.id} value={profile.id}>
+                {profile.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
 
       {/* Navigation */}
       <nav className="sf-popup-nav" role="tablist" aria-label="Main navigation">
@@ -89,6 +187,21 @@ export const App: React.FC = () => {
 
       {/* Content */}
       <main className="sf-popup-content">
+        <div className="sf-fill-form">
+          <button
+            className="sf-btn sf-btn-primary sf-btn-block"
+            onClick={handleFillEntireForm}
+            disabled={isFilling || !settings.enabled}
+          >
+            {isFilling ? 'Filling form...' : 'Fill Entire Form'}
+          </button>
+
+          {fillMessage && (
+            <p className="sf-fill-form-status" role="status">
+              {fillMessage}
+            </p>
+          )}
+        </div>
         {/* Error Banner */}
         {storage.error && (
           <div className="sf-error-banner" role="alert">
@@ -100,7 +213,19 @@ export const App: React.FC = () => {
         {activeTab === 'saved' && (
           <>
             {storage.values.length > 0 && (
-              <SearchBar value={searchQuery} onChange={setSearchQuery} />
+              <div className="sf-saved-controls">
+                <SearchBar value={searchQuery} onChange={setSearchQuery} />
+                {profiles.length > 1 && (
+                  <button
+                    type="button"
+                    className={`sf-profile-scope-btn ${showAllProfiles ? 'active' : ''}`}
+                    onClick={() => setShowAllProfiles((prev) => !prev)}
+                    aria-pressed={showAllProfiles}
+                  >
+                    {showAllProfiles ? 'Showing: All profiles' : `Showing: ${activeProfileName}`}
+                  </button>
+                )}
+              </div>
             )}
             {storage.loading ? (
               <div className="sf-loading">
@@ -108,11 +233,23 @@ export const App: React.FC = () => {
               </div>
             ) : (
               <SavedValuesList
-                values={storage.values}
+                values={visibleValues}
                 searchQuery={searchQuery}
                 onEdit={handleEdit}
                 onDelete={handleDelete}
                 onAddClick={() => setActiveTab('add')}
+                profiles={profiles}
+                showProfileBadge={showAllProfiles}
+                emptyTitle={
+                  !showAllProfiles && storage.values.length > 0
+                    ? `No saved values in ${activeProfileName}`
+                    : undefined
+                }
+                emptySubtitle={
+                  !showAllProfiles && storage.values.length > 0
+                    ? 'Add information for this profile, or toggle to view all profiles.'
+                    : undefined
+                }
               />
             )}
           </>
@@ -122,6 +259,8 @@ export const App: React.FC = () => {
           <AddValueForm
             onSave={storage.saveValue}
             onCancel={() => setActiveTab('saved')}
+            profiles={profiles}
+            activeProfileId={activeProfileId}
           />
         )}
 
@@ -130,8 +269,8 @@ export const App: React.FC = () => {
             <SettingsPanel settings={settings} onUpdate={updateSettings} />
             <ImportExport
               onExport={storage.exportData}
-              onImport={storage.importData}
-              onClearAll={storage.clearAll}
+              onImport={handleImport}
+              onClearAll={handleClearAll}
             />
           </>
         )}

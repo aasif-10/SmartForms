@@ -391,6 +391,16 @@ body {
   gap: 2px;
 }
 
+.sf-copy-feedback {
+  color: var(--sf-danger);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.sf-copy-feedback:empty {
+  display: none;
+}
+
 .sf-value-actions-editing {
   display: flex;
   gap: 6px;
@@ -926,4 +936,105 @@ body {
   display: flex;
   gap: 8px;
   justify-content: flex-end;
+}
+
+.sf-fill-form {
+  margin-bottom: 14px;
+}
+
+.sf-fill-form-status {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--sf-text-secondary);
+  text-align: center;
+}
+
+/* ─── Profiles UI ─────────────────────────────────────────────────── */
+
+.sf-profile-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 16px;
+  background: var(--sf-bg-secondary);
+  border-bottom: 1px solid var(--sf-border);
+}
+
+.sf-profile-bar-label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: var(--sf-text-secondary);
+}
+
+.sf-profile-select {
+  flex: 1;
+  max-width: 210px;
+  padding: 5px 28px 5px 10px;
+  background: var(--sf-bg-primary);
+  border: 1px solid var(--sf-border);
+  border-radius: var(--sf-radius-sm);
+  color: var(--sf-text-primary);
+  font-family: var(--sf-font);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  outline: none;
+  -webkit-appearance: none;
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2371717a' stroke-width='2'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+}
+
+.sf-profile-select:focus {
+  border-color: var(--sf-border-accent);
+}
+
+.sf-saved-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.sf-saved-controls .sf-search-bar {
+  margin-bottom: 0;
+}
+
+.sf-profile-scope-btn {
+  align-self: flex-start;
+  padding: 4px 10px;
+  background: var(--sf-bg-secondary);
+  border: 1px solid var(--sf-border);
+  border-radius: 100px;
+  color: var(--sf-text-secondary);
+  font-family: var(--sf-font);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all var(--sf-transition);
+}
+
+.sf-profile-scope-btn:hover,
+.sf-profile-scope-btn.active {
+  color: var(--sf-text-primary);
+  border-color: var(--sf-border-accent);
+}
+
+.sf-value-profile-badge {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--sf-text-secondary);
+  background: var(--sf-bg-tertiary);
+  padding: 1px 6px;
+  border-radius: 100px;
+}
+
+.sf-edit-profile-select {
+  margin-bottom: 6px;
+  padding: 7px 28px 7px 10px;
+  font-size: 12px;
 }

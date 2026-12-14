@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import type { SavedValue } from '../../shared/types';
+import { DEFAULT_PROFILE_ID } from '../../shared/types';
+import type { Profile, SavedValue } from '../../shared/types';
 import { TAXONOMY_MAP } from '../../shared/constants/taxonomy';
 import { CopyIcon, CheckIcon, EditIcon, TrashIcon } from './Icons';
 
@@ -7,22 +8,37 @@ interface SavedValueCardProps {
   value: SavedValue;
   onEdit: (id: string, updates: Partial<SavedValue>) => void;
   onDelete: (id: string) => void;
+  profiles?: Profile[];
+  profileName?: string;
 }
 
-export const SavedValueCard: React.FC<SavedValueCardProps> = ({ value, onEdit, onDelete }) => {
+export const SavedValueCard: React.FC<SavedValueCardProps> = ({
+  value,
+  onEdit,
+  onDelete,
+  profiles,
+  profileName,
+}) => {
   const [isEditing, setIsEditing] = useState(false);
   const [editValue, setEditValue] = useState(value.value);
   const [editLabel, setEditLabel] = useState(value.label ?? '');
-  const [copied, setCopied] = useState(false);
+  const [editProfileId, setEditProfileId] = useState(value.profileId ?? DEFAULT_PROFILE_ID);
+  const [copyStatus, setCopyStatus] = useState<'idle' | 'success' | 'error'>('idle');
 
   const entry = TAXONOMY_MAP[value.field];
   const fieldLabel = entry?.label ?? value.field;
 
-  const handleCopy = (e: React.MouseEvent) => {
+  const handleCopy = async (e: React.MouseEvent) => {
     e.stopPropagation();
-    navigator.clipboard.writeText(value.value);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
+
+    try {
+      await navigator.clipboard.writeText(value.value);
+      setCopyStatus('success');
+    } catch {
+      setCopyStatus('error');
+    }
+
+    setTimeout(() => setCopyStatus('idle'), 1500);
   };
 
   const handleSave = () => {
@@ -30,6 +46,7 @@ export const SavedValueCard: React.FC<SavedValueCardProps> = ({ value, onEdit, o
       onEdit(value.id, {
         value: editValue.trim(),
         label: editLabel.trim() || undefined,
+        ...(profiles && profiles.length > 0 ? { profileId: editProfileId } : {}),
       });
       setIsEditing(false);
     }
@@ -38,6 +55,7 @@ export const SavedValueCard: React.FC<SavedValueCardProps> = ({ value, onEdit, o
   const handleCancel = () => {
     setEditValue(value.value);
     setEditLabel(value.label ?? '');
+    setEditProfileId(value.profileId ?? DEFAULT_PROFILE_ID);
     setIsEditing(false);
   };
 
@@ -67,6 +85,18 @@ export const SavedValueCard: React.FC<SavedValueCardProps> = ({ value, onEdit, o
           placeholder="Label (optional)"
           aria-label={`Edit ${fieldLabel} label`}
         />
+        {profiles && profiles.length > 1 && (
+          <select
+            className="sf-form-select sf-edit-profile-select"
+            value={editProfileId}
+            onChange={(e) => setEditProfileId(e.target.value)}
+            aria-label={`Edit ${fieldLabel} profile`}
+          >
+            {profiles.map((p) => (
+              <option key={p.id} value={p.id}>{p.name}</option>
+            ))}
+          </select>
+        )}
         <div className="sf-value-actions-editing">
           <button className="sf-btn sf-btn-small sf-btn-primary" onClick={handleSave}>
             Save
@@ -85,21 +115,30 @@ export const SavedValueCard: React.FC<SavedValueCardProps> = ({ value, onEdit, o
         <div className="sf-value-header">
           <span className="sf-value-field-name">{fieldLabel}</span>
           {value.label && <span className="sf-value-label-badge">{value.label}</span>}
+          {profileName && <span className="sf-value-profile-badge">{profileName}</span>}
         </div>
         <div className="sf-value-content">{value.value}</div>
       </div>
       <div className="sf-value-actions">
         <button
-          className={`sf-btn-icon ${copied ? 'sf-copied' : ''}`}
+          className={`sf-btn-icon ${copyStatus === 'success' ? 'sf-copied' : ''}`}
           onClick={handleCopy}
           aria-label={`Copy ${fieldLabel}`}
-          title={copied ? 'Copied!' : 'Copy to clipboard'}
+          title={copyStatus === 'success' ? 'Copied!' : 'Copy to clipboard'}
         >
-          {copied ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
+          {copyStatus === 'success' ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
         </button>
+        <span className="sf-copy-feedback" role="status" aria-live="polite">
+          {copyStatus === 'success' ? 'Copied!' : copyStatus === 'error' ? 'Unable to copy. Please try again.' : ''}
+        </span>
         <button
           className="sf-btn-icon"
-          onClick={() => setIsEditing(true)}
+          onClick={() => {
+            setEditValue(value.value);
+            setEditLabel(value.label ?? '');
+            setEditProfileId(value.profileId ?? DEFAULT_PROFILE_ID);
+            setIsEditing(true);
+          }}
           aria-label={`Edit ${fieldLabel}`}
           title="Edit"
         >

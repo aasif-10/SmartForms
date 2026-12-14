@@ -19,6 +19,7 @@ import type {
   FieldOverride,
   ExtensionSettings,
   ExportData,
+  Profile,
 } from '../shared/types';
 import { logger } from '../shared/utils/logger';
 
@@ -60,7 +61,10 @@ async function handleMessage(message: ExtensionMessage): Promise<ExtensionRespon
     case 'GET_VALUES_FOR_FIELD': {
       const field = payload?.field as SemanticField;
       if (!field) return { success: false, error: 'Missing field parameter' };
-      const values = await chromeStorage.getValuesForField(field);
+      const profileId = payload?.profileId as string | undefined;
+      const includeFallback =
+        typeof payload?.includeFallback === 'boolean' ? payload.includeFallback : true;
+      const values = await chromeStorage.getValuesForField(field, profileId, includeFallback);
       return { success: true, data: values };
     }
 
@@ -83,6 +87,42 @@ async function handleMessage(message: ExtensionMessage): Promise<ExtensionRespon
       const id = payload?.id as string;
       if (!id) return { success: false, error: 'Missing id parameter' };
       await chromeStorage.deleteValue(id);
+      return { success: true };
+    }
+
+    // ─── Profiles ─────────────────────────────────────────────────
+
+    case 'GET_PROFILES': {
+      const profiles = await chromeStorage.getProfiles();
+      return { success: true, data: profiles };
+    }
+
+    case 'SAVE_PROFILE': {
+      const profile = payload?.profile as (Partial<Profile> & { name: string }) | undefined;
+      if (!profile?.name) return { success: false, error: 'Missing profile name' };
+      const saved = await chromeStorage.saveProfile(profile);
+      return { success: true, data: saved };
+    }
+
+    case 'UPDATE_PROFILE': {
+      const id = payload?.id as string;
+      const updates = payload?.updates as Partial<Profile>;
+      if (!id) return { success: false, error: 'Missing id parameter' };
+      await chromeStorage.updateProfile(id, updates ?? {});
+      return { success: true };
+    }
+
+    case 'DELETE_PROFILE': {
+      const id = payload?.id as string;
+      if (!id) return { success: false, error: 'Missing id parameter' };
+      await chromeStorage.deleteProfile(id);
+      return { success: true };
+    }
+
+    case 'SET_ACTIVE_PROFILE': {
+      const profileId = payload?.profileId as string;
+      if (!profileId) return { success: false, error: 'Missing profileId parameter' };
+      await chromeStorage.setActiveProfile(profileId);
       return { success: true };
     }
 
@@ -117,8 +157,6 @@ async function handleMessage(message: ExtensionMessage): Promise<ExtensionRespon
     case 'UPDATE_SETTINGS': {
       const updates = payload as Partial<ExtensionSettings>;
       await chromeStorage.updateSettings(updates ?? {});
-      // Broadcast settings change to all content scripts
-      broadcastToContentScripts({ type: 'UPDATE_SETTINGS', payload: updates });
       return { success: true };
     }
 
@@ -146,24 +184,6 @@ async function handleMessage(message: ExtensionMessage): Promise<ExtensionRespon
 
     default:
       return { success: false, error: `Unknown message type: ${message.type}` };
-  }
-}
-
-/**
- * Broadcast a message to all content scripts.
- */
-async function broadcastToContentScripts(message: ExtensionMessage): Promise<void> {
-  try {
-    const tabs = await chrome.tabs.query({});
-    for (const tab of tabs) {
-      if (tab.id) {
-        chrome.tabs.sendMessage(tab.id, message).catch(() => {
-          // Tab may not have content script — ignore
-        });
-      }
-    }
-  } catch {
-    // Broadcasting failed — non-critical
   }
 }
 

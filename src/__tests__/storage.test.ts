@@ -5,7 +5,7 @@
  */
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import type { SavedValue, ExportData, SemanticField } from '../shared/types';
+import type { SavedValue, ExportData, SemanticField, FieldOverride } from '../shared/types';
 import { EXPORT_VERSION } from '../shared/types';
 
 // ─── Mock chrome.storage.local ───────────────────────────────────────
@@ -219,6 +219,20 @@ describe('ChromeStorageService', () => {
       const settings = await chromeStorage.getSettings();
       expect(settings.enabled).toBe(true);
       expect(settings.showAutofillSuggestions).toBe(true);
+      expect(settings.excludedDomains).toEqual([]);
+    });
+
+    it('retains saved preferences when a legacy profile has no domain list', async () => {
+      store.sf_settings = { enabled: false };
+      expect(await chromeStorage.getSettings()).toMatchObject({ enabled: false, excludedDomains: [] });
+    });
+
+    it('normalizes and persists additions and removals without changing other settings', async () => {
+      store.sf_settings = { enabled: false };
+      await chromeStorage.updateSettings({ excludedDomains: [' Example.COM. ', 'example.com', '*.invalid.test'] });
+      expect(store.sf_settings).toMatchObject({ enabled: false, excludedDomains: ['example.com'] });
+      await chromeStorage.updateSettings({ excludedDomains: [] });
+      expect(await chromeStorage.getSettings()).toMatchObject({ enabled: false, excludedDomains: [] });
     });
 
     it('should update settings', async () => {
@@ -228,6 +242,48 @@ describe('ChromeStorageService', () => {
     });
   });
 
+  // ─── Custom Mappings ──────────────────────────────────────────
+
+  describe('Custom Mappings', () => {
+    const mapping: FieldOverride = {
+      id: 'mapping-1',
+      pattern: 'contact email',
+      semanticField: 'email',
+      hostname: 'example.com',
+      createdAt: 1000,
+    };
+
+    it('returns an empty array when no custom mappings exist', async () => {
+      expect(await chromeStorage.getCustomMappings()).toEqual([]);
+    });
+
+    it('saves and retrieves a custom mapping', async () => {
+      await chromeStorage.saveCustomMapping(mapping);
+
+      expect(await chromeStorage.getCustomMappings()).toEqual([mapping]);
+    });
+
+    it('replaces an existing mapping for the same pattern and hostname', async () => {
+      await chromeStorage.saveCustomMapping(mapping);
+
+      const updated: FieldOverride = {
+        ...mapping,
+        id: 'mapping-2',
+        semanticField: 'phone',
+      };
+
+      await chromeStorage.saveCustomMapping(updated);
+
+      expect(await chromeStorage.getCustomMappings()).toEqual([updated]);
+    });
+
+    it('deletes a custom mapping by ID', async () => {
+      await chromeStorage.saveCustomMapping(mapping);
+      await chromeStorage.deleteCustomMapping(mapping.id);
+
+      expect(await chromeStorage.getCustomMappings()).toEqual([]);
+    });
+  });
   // ─── Clear All ─────────────────────────────────────────────────
 
   describe('Clear All', () => {

@@ -12,6 +12,7 @@
  * - After save, store a custom mapping if the user disambiguated
  */
 
+import { DEFAULT_PROFILE_ID } from '../shared/types';
 import type {
   ExtensionMessage,
   ExtensionResponse,
@@ -42,11 +43,14 @@ const promptTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
 export function attachSavePrompt(
   element: HTMLElement,
   customMappings: FieldOverride[],
-  hostname: string
+  hostname: string,
+  activeProfileId = DEFAULT_PROFILE_ID,
 ): void {
   if (promptFields.has(element)) return;
 
   const inputEl = element as HTMLInputElement;
+  let active = true;
+  const isActive = () => active && element.isConnected;
 
   const handleBlur = () => {
     // Debounce: wait a moment after blur before checking
@@ -54,7 +58,7 @@ export function attachSavePrompt(
     if (existingTimer) clearTimeout(existingTimer);
 
     const timer = setTimeout(() => {
-      checkAndPrompt(inputEl, customMappings, hostname);
+      checkAndPrompt(inputEl, customMappings, hostname, isActive, activeProfileId);
     }, 500);
 
     promptTimers.set(element, timer);
@@ -68,11 +72,13 @@ export function attachSavePrompt(
   inputEl.addEventListener('change', handleChange);
 
   const cleanup = () => {
+    active = false;
     inputEl.removeEventListener('blur', handleBlur);
     inputEl.removeEventListener('change', handleChange);
     hideSaveDialog(inputEl);
     const timer = promptTimers.get(element);
-    if (timer) clearTimeout(timer);
+    clearTimeout(timer);
+    promptTimers.delete(element);
   };
 
   promptFields.set(element, cleanup);
@@ -95,18 +101,18 @@ export function detachSavePrompt(element: HTMLElement): void {
 async function checkAndPrompt(
   element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement,
   customMappings: FieldOverride[],
-  hostname: string
+  hostname: string,
+  isActive: () => boolean,
+  activeProfileId: string,
 ): Promise<void> {
+  if (!isActive()) return;
+
   // Get current value
   const value = getFieldValue(element).trim();
 
   // Skip empty, very short, or password-like values
   if (!value || value.length < 1) return;
   if (isSensitiveElement(element)) return;
-
-  // Build a prompt key to prevent re-prompting
-  const promptKey = `${getFieldIdentity(element)}:${value}`;
-  if (promptedValues.has(promptKey)) return;
 
   // Classify the field
   const metadata = extractFieldMetadata(element);
@@ -116,14 +122,21 @@ async function checkAndPrompt(
   if (classifications.length === 0) return;
 
   const bestMatch = classifications[0];
+  const promptKey = `${getFieldIdentity(element)}:${activeProfileId}:${bestMatch.field}:${value}`;
+  if (promptedValues.has(promptKey)) return;
 
-  // Check if this value is already saved
+  // Check if this value is already saved in the active profile
   try {
     const response = await sendMessage<SavedValue | null>({
       type: 'GET_VALUES_FOR_FIELD',
-      payload: { field: bestMatch.field },
+      payload: {
+        field: bestMatch.field,
+        profileId: activeProfileId,
+        includeFallback: false,
+      },
     });
 
+    if (!isActive()) return;
     if (response.success && response.data) {
       const existing = Array.isArray(response.data) ? response.data : [response.data];
       const alreadySaved = existing.some((v: SavedValue) => v.value === value);
@@ -136,12 +149,13 @@ async function checkAndPrompt(
     // Continue even if check fails
   }
 
-  // Show the save dialog
+  // A newer configuration (or another in-flight check) may have superseded this one.
+  if (!isActive() || promptedValues.has(promptKey)) return;
   promptedValues.add(promptKey);
 
   showSaveDialog(element, value, classifications, async (result: SaveDialogResult) => {
-    if (result.action === 'save') {
-      await saveNewValue(result.field, result.value, hostname);
+    if (result.action === 'save' && isActive()) {
+      await saveNewValue(result.field, result.value, hostname, activeProfileId);
 
       // If the user disambiguated, save a custom mapping
       if (bestMatch.confidence < 0.7 && result.field !== bestMatch.field) {
@@ -160,13 +174,15 @@ async function checkAndPrompt(
 async function saveNewValue(
   field: SemanticField,
   value: string,
-  hostname: string
+  hostname: string,
+  profileId: string,
 ): Promise<void> {
   const now = Date.now();
   const newValue: SavedValue = {
     id: generateId(),
     field,
     value,
+    profileId,
     source: {
       hostname,
       pageTitle: document.title,

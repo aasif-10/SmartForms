@@ -16,17 +16,29 @@ import type {
   FieldOverride,
   ExtensionSettings,
   ExportData,
+  Profile,
 } from '../types';
-import { DEFAULT_SETTINGS, EXPORT_VERSION } from '../types';
+import { DEFAULT_PROFILE_ID, DEFAULT_SETTINGS, EXPORT_VERSION } from '../types';
 import type { StorageService } from './storage-service';
 import { generateId } from '../utils/id';
+import { normalizeExcludedDomains } from '../utils/excluded-domains';
 import { logger } from '../utils/logger';
 
-const KEYS = {
+export const KEYS = {
   VALUES: 'sf_values',
   MAPPINGS: 'sf_mappings',
   SETTINGS: 'sf_settings',
+  PROFILES: 'sf_profiles',
 } as const;
+
+/** Build the default built-in profiles (Personal, Academic, Work). */
+export function createDefaultProfiles(now = Date.now()): Profile[] {
+  return [
+    { id: DEFAULT_PROFILE_ID, name: 'Personal', isDefault: true, createdAt: now, updatedAt: now },
+    { id: 'academic', name: 'Academic', isDefault: false, createdAt: now, updatedAt: now },
+    { id: 'work', name: 'Work', isDefault: false, createdAt: now, updatedAt: now },
+  ];
+}
 
 class ChromeStorageService implements StorageService {
   // ─── Internal Helpers ────────────────────────────────────────────
@@ -50,25 +62,195 @@ class ChromeStorageService implements StorageService {
     }
   }
 
+  // ─── Profiles ────────────────────────────────────────────────────
+
+  async getProfiles(): Promise<Profile[]> {
+    const stored = await this.get<Profile[] | undefined>(KEYS.PROFILES, undefined);
+    if (!Array.isArray(stored) || stored.length === 0) {
+      const defaults = createDefaultProfiles();
+      await this.set(KEYS.PROFILES, defaults);
+      return defaults;
+    }
+
+    const hasDefault = stored.some((p) => p.id === DEFAULT_PROFILE_ID || p.isDefault);
+    if (!hasDefault) {
+      const now = Date.now();
+      const restored: Profile[] = [
+        { id: DEFAULT_PROFILE_ID, name: 'Personal', isDefault: true, createdAt: now, updatedAt: now },
+        ...stored,
+      ];
+      await this.set(KEYS.PROFILES, restored);
+      return restored;
+    }
+
+    return stored;
+  }
+
+  async saveProfile(profile: Partial<Profile> & { name: string }): Promise<Profile> {
+    const name = profile.name?.trim() ?? '';
+    if (!name) {
+      throw new Error('Profile name cannot be empty.');
+    }
+
+    const profiles = await this.getProfiles();
+    const duplicate = profiles.some((p) => p.name.trim().toLowerCase() === name.toLowerCase());
+    if (duplicate) {
+      throw new Error(`A profile named "${name}" already exists.`);
+    }
+
+    const now = Date.now();
+    const newProfile: Profile = {
+      id: profile.id && profile.id !== DEFAULT_PROFILE_ID ? profile.id : generateId(),
+      name,
+      isDefault: false,
+      createdAt: profile.createdAt ?? now,
+      updatedAt: now,
+    };
+
+    profiles.push(newProfile);
+    await this.set(KEYS.PROFILES, profiles);
+    logger.info(`Created profile: ${newProfile.name}`);
+    return newProfile;
+  }
+
+  async updateProfile(id: string, updates: Partial<Profile>): Promise<void> {
+    const profiles = await this.getProfiles();
+    const index = profiles.findIndex((p) => p.id === id);
+    if (index === -1) {
+      throw new Error('Profile not found.');
+    }
+
+    let nextName = profiles[index].name;
+    if (updates.name !== undefined) {
+      nextName = updates.name.trim();
+      if (!nextName) {
+        throw new Error('Profile name cannot be empty.');
+      }
+      const duplicate = profiles.some(
+        (p, i) => i !== index && p.name.trim().toLowerCase() === nextName.toLowerCase(),
+      );
+      if (duplicate) {
+        throw new Error(`A profile named "${nextName}" already exists.`);
+      }
+    }
+
+    profiles[index] = {
+      ...profiles[index],
+      ...updates,
+      id: profiles[index].id,
+      name: nextName,
+      isDefault: profiles[index].id === DEFAULT_PROFILE_ID ? true : profiles[index].isDefault,
+      updatedAt: Date.now(),
+    };
+
+    await this.set(KEYS.PROFILES, profiles);
+    logger.info(`Updated profile: ${profiles[index].name}`);
+  }
+
+  async deleteProfile(id: string): Promise<void> {
+    const profiles = await this.getProfiles();
+    const target = profiles.find((p) => p.id === id);
+    if (!target) {
+      logger.warn(`Profile not found for deletion: ${id}`);
+      return;
+    }
+    if (target.id === DEFAULT_PROFILE_ID || target.isDefault) {
+      throw new Error('Cannot delete the default profile.');
+    }
+
+    const remaining = profiles.filter((p) => p.id !== id);
+    await this.set(KEYS.PROFILES, remaining);
+
+    // Reassign orphaned values to the default profile so no data is lost
+    const allValues = await this.getAllValues();
+    let valuesChanged = false;
+    const migratedValues = allValues.map((v) => {
+      if (v.profileId === id) {
+        valuesChanged = true;
+        return { ...v, profileId: DEFAULT_PROFILE_ID, updatedAt: Date.now() };
+      }
+      return v;
+    });
+    if (valuesChanged) {
+      await this.set(KEYS.VALUES, migratedValues);
+    }
+
+    const settings = await this.getSettings();
+    if (settings.activeProfileId === id) {
+      await this.updateSettings({ activeProfileId: DEFAULT_PROFILE_ID });
+    }
+
+    logger.info(`Deleted profile: ${target.name}`);
+  }
+
+  async setActiveProfile(profileId: string): Promise<void> {
+    const profiles = await this.getProfiles();
+    if (!profiles.some((p) => p.id === profileId)) {
+      throw new Error('Profile not found.');
+    }
+    await this.updateSettings({ activeProfileId: profileId });
+    logger.info(`Switched active profile to: ${profileId}`);
+  }
+
   // ─── Saved Values ───────────────────────────────────────────────
 
   async getAllValues(): Promise<SavedValue[]> {
-    return this.get<SavedValue[]>(KEYS.VALUES, []);
+    const values = await this.get<SavedValue[]>(KEYS.VALUES, []);
+    if (values.length === 0) return values;
+
+    let migrated = false;
+    const normalized = values.map((v) => {
+      if (!v.profileId) {
+        migrated = true;
+        return { ...v, profileId: DEFAULT_PROFILE_ID };
+      }
+      return v;
+    });
+
+    if (migrated) {
+      await this.getProfiles();
+      await this.set(KEYS.VALUES, normalized);
+      logger.info('Migrated legacy saved values to default profile');
+    }
+
+    return normalized;
   }
 
-  async getValuesForField(field: SemanticField): Promise<SavedValue[]> {
+  async getValuesForField(
+    field: SemanticField,
+    profileId?: string,
+    includeFallback = true,
+  ): Promise<SavedValue[]> {
     const all = await this.getAllValues();
-    return all.filter((v) => v.field === field);
+    const targetProfileId =
+      profileId ?? (await this.getSettings()).activeProfileId ?? DEFAULT_PROFILE_ID;
+
+    const matching = all.filter((v) => v.field === field);
+    const primary = matching.filter(
+      (v) => (v.profileId ?? DEFAULT_PROFILE_ID) === targetProfileId,
+    );
+    if (!includeFallback) {
+      return primary;
+    }
+
+    const secondary = matching.filter(
+      (v) => (v.profileId ?? DEFAULT_PROFILE_ID) !== targetProfileId,
+    );
+    return [...primary, ...secondary];
   }
 
   async saveValue(value: SavedValue): Promise<void> {
     const all = await this.getAllValues();
-    if (!value.id) {
-      value.id = generateId();
-    }
-    all.push(value);
+    const activeProfileId =
+      value.profileId ?? (await this.getSettings()).activeProfileId ?? DEFAULT_PROFILE_ID;
+    const entry: SavedValue = {
+      ...value,
+      id: value.id || generateId(),
+      profileId: activeProfileId,
+    };
+    all.push(entry);
     await this.set(KEYS.VALUES, all);
-    logger.info(`Saved value for field: ${value.field}`);
+    logger.info(`Saved value for field: ${entry.field}`);
   }
 
   async updateValue(id: string, updates: Partial<SavedValue>): Promise<void> {
@@ -129,12 +311,20 @@ class ChromeStorageService implements StorageService {
   // ─── Settings ────────────────────────────────────────────────────
 
   async getSettings(): Promise<ExtensionSettings> {
-    return this.get<ExtensionSettings>(KEYS.SETTINGS, { ...DEFAULT_SETTINGS });
+    const saved = await this.get<Partial<ExtensionSettings>>(KEYS.SETTINGS, {});
+    return {
+      ...DEFAULT_SETTINGS,
+      ...saved,
+      excludedDomains: normalizeExcludedDomains(saved.excludedDomains),
+      activeProfileId: saved.activeProfileId || DEFAULT_PROFILE_ID,
+    };
   }
 
   async updateSettings(updates: Partial<ExtensionSettings>): Promise<void> {
     const current = await this.getSettings();
     const merged = { ...current, ...updates };
+    merged.excludedDomains = normalizeExcludedDomains(merged.excludedDomains);
+    merged.activeProfileId = merged.activeProfileId || DEFAULT_PROFILE_ID;
     await this.set(KEYS.SETTINGS, merged);
     logger.info('Updated settings');
   }
@@ -144,6 +334,8 @@ class ChromeStorageService implements StorageService {
   async exportAll(): Promise<ExportData> {
     const values = await this.getAllValues();
     const mappings = await this.getCustomMappings();
+    const profiles = await this.getProfiles();
+    const settings = await this.getSettings();
 
     return {
       version: EXPORT_VERSION,
@@ -152,8 +344,11 @@ class ChromeStorageService implements StorageService {
         field: v.field,
         value: v.value,
         label: v.label,
+        profileId: v.profileId ?? DEFAULT_PROFILE_ID,
       })),
       customMappings: mappings,
+      profiles,
+      activeProfileId: settings.activeProfileId,
     };
   }
 
@@ -172,11 +367,83 @@ class ChromeStorageService implements StorageService {
       throw new Error('Invalid backup file: missing values array. No data was changed.');
     }
 
+    const now = Date.now();
+    const profileIdMap = new Map<string, string>();
+    let targetProfiles: Profile[] =
+      mergeStrategy === 'merge' ? await this.getProfiles() : createDefaultProfiles(now);
+
+    if (Array.isArray(data.profiles) && data.profiles.length > 0) {
+      if (mergeStrategy === 'replace') {
+        const importedProfiles: Profile[] = [];
+        for (const p of data.profiles) {
+          if (!p?.id || !p?.name || typeof p.name !== 'string') continue;
+          const trimmed = p.name.trim();
+          if (!trimmed) continue;
+          if (!importedProfiles.some((existing) => existing.id === p.id)) {
+            importedProfiles.push({
+              id: p.id,
+              name: trimmed,
+              isDefault: p.id === DEFAULT_PROFILE_ID || Boolean(p.isDefault),
+              createdAt: p.createdAt ?? now,
+              updatedAt: p.updatedAt ?? now,
+            });
+            profileIdMap.set(p.id, p.id);
+          }
+        }
+        if (importedProfiles.length > 0) {
+          if (!importedProfiles.some((p) => p.id === DEFAULT_PROFILE_ID || p.isDefault)) {
+            importedProfiles.unshift({
+              id: DEFAULT_PROFILE_ID,
+              name: 'Personal',
+              isDefault: true,
+              createdAt: now,
+              updatedAt: now,
+            });
+          }
+          targetProfiles = importedProfiles;
+        }
+      } else {
+        for (const p of data.profiles) {
+          if (!p?.id || !p?.name || typeof p.name !== 'string') continue;
+          const trimmed = p.name.trim();
+          if (!trimmed) continue;
+          const byId = targetProfiles.find((existing) => existing.id === p.id);
+          if (byId) {
+            profileIdMap.set(p.id, byId.id);
+            continue;
+          }
+          const byName = targetProfiles.find(
+            (existing) => existing.name.trim().toLowerCase() === trimmed.toLowerCase(),
+          );
+          if (byName) {
+            profileIdMap.set(p.id, byName.id);
+            continue;
+          }
+          const newId = p.id === DEFAULT_PROFILE_ID ? generateId() : p.id;
+          targetProfiles.push({
+            id: newId,
+            name: trimmed,
+            isDefault: false,
+            createdAt: p.createdAt ?? now,
+            updatedAt: p.updatedAt ?? now,
+          });
+          profileIdMap.set(p.id, newId);
+        }
+      }
+      await this.set(KEYS.PROFILES, targetProfiles);
+    } else if (mergeStrategy === 'replace') {
+      await this.set(KEYS.PROFILES, targetProfiles);
+    }
+
+    const validProfileIds = new Set(targetProfiles.map((p) => p.id));
+    const currentSettings = await this.getSettings();
+    const fallbackProfileId = validProfileIds.has(currentSettings.activeProfileId)
+      ? currentSettings.activeProfileId
+      : DEFAULT_PROFILE_ID;
+
     const existing = mergeStrategy === 'merge' ? await this.getAllValues() : [];
     let imported = 0;
     let skipped = 0;
-
-    const now = Date.now();
 
     for (const item of data.values) {
       if (!item.field || !item.value || typeof item.value !== 'string') {
@@ -184,10 +451,19 @@ class ChromeStorageService implements StorageService {
         continue;
       }
 
-      // In merge mode, skip duplicates (same field + value)
+      const mappedProfileId = item.profileId ? profileIdMap.get(item.profileId) ?? item.profileId : undefined;
+      const targetProfileId =
+        mappedProfileId && validProfileIds.has(mappedProfileId)
+          ? mappedProfileId
+          : fallbackProfileId;
+
+      // In merge mode, skip duplicates (same field + value + profile)
       if (mergeStrategy === 'merge') {
         const isDuplicate = existing.some(
-          (e) => e.field === item.field && e.value === item.value
+          (e) =>
+            e.field === item.field &&
+            e.value === item.value &&
+            (e.profileId ?? DEFAULT_PROFILE_ID) === targetProfileId,
         );
         if (isDuplicate) {
           skipped++;
@@ -200,6 +476,7 @@ class ChromeStorageService implements StorageService {
         field: item.field,
         value: item.value,
         label: item.label,
+        profileId: targetProfileId,
         createdAt: now,
         updatedAt: now,
         usageCount: 0,
@@ -210,6 +487,14 @@ class ChromeStorageService implements StorageService {
     }
 
     await this.set(KEYS.VALUES, existing);
+
+    if (mergeStrategy === 'replace') {
+      const nextActive =
+        data.activeProfileId && validProfileIds.has(data.activeProfileId)
+          ? data.activeProfileId
+          : DEFAULT_PROFILE_ID;
+      await this.updateSettings({ activeProfileId: nextActive });
+    }
 
     // Import custom mappings if present
     if (Array.isArray(data.customMappings)) {

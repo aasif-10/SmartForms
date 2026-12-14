@@ -18,12 +18,17 @@ import type {
   ExtensionMessage,
   ExtensionResponse,
 } from '../shared/types';
-import { extractFieldMetadata, getSiblingFieldLabels } from './field-detector';
+import { detectFields, extractFieldMetadata, getSiblingFieldLabels } from './field-detector';
 import { classifyField } from '../shared/classifier/field-classifier';
 import { splitFullName } from '../shared/classifier/name-resolver';
 import { FIELD_TAXONOMY } from '../shared/constants/taxonomy';
 import { isSensitiveElement } from '../shared/constants/sensitive';
-import { showSuggestion, hideSuggestion } from './ui/suggestion-chip';
+import {
+  showSuggestion,
+  hideSuggestion,
+  hasOpenSuggestionDropdown,
+  openSuggestionDropdown,
+} from './ui/suggestion-chip';
 import { logger } from '../shared/utils/logger';
 
 /** Track fields with active autofill behavior. */
@@ -38,10 +43,12 @@ const autofillFields = new WeakMap<HTMLElement, {
 export async function processFieldForAutofill(
   element: HTMLElement,
   customMappings: FieldOverride[],
-  hostname: string
+  hostname: string,
+  signal?: AbortSignal,
+  activeProfileId?: string,
 ): Promise<FieldClassification[]> {
   // Skip sensitive
-  if (isSensitiveElement(element)) {
+  if (signal?.aborted || isSensitiveElement(element)) {
     logger.debug('Skipping sensitive field for autofill');
     return [];
   }
@@ -65,7 +72,10 @@ export async function processFieldForAutofill(
   try {
     const response = await sendMessage<SavedValue[]>({
       type: 'GET_VALUES_FOR_FIELD',
-      payload: { field: bestMatch.field },
+      payload: {
+        field: bestMatch.field,
+        ...(activeProfileId ? { profileId: activeProfileId, includeFallback: true } : {}),
+      },
     });
     if (response.success && response.data) {
       savedValues = response.data;
@@ -74,24 +84,30 @@ export async function processFieldForAutofill(
     logger.error('Failed to fetch saved values', err);
   }
 
+  if (signal?.aborted || !element.isConnected) return [];
+
   // Check for inferred values (e.g., full_name → first_name/last_name)
   let inferredValues: SavedValue[] = [];
   let isInferred = false;
 
   if (savedValues.length === 0) {
-    const inferred = await getInferredValues(bestMatch.field);
+    const inferred = await getInferredValues(bestMatch.field, activeProfileId, true);
     if (inferred.length > 0) {
       inferredValues = inferred;
       isInferred = true;
     }
   }
 
+  if (signal?.aborted || !element.isConnected) return [];
+
   const valuesToShow = savedValues.length > 0 ? savedValues : inferredValues;
 
   // Set up focus/blur handlers
   const inputEl = element as HTMLInputElement;
 
+  let blurTimer: ReturnType<typeof setTimeout> | undefined;
   const onFocus = () => {
+    clearTimeout(blurTimer);
     const currentValue = getFieldValue(inputEl);
 
     if (valuesToShow.length === 0) return;
@@ -126,7 +142,9 @@ export async function processFieldForAutofill(
 
   const onBlur = () => {
     // Delay to allow click on suggestion
-    setTimeout(() => {
+    blurTimer = setTimeout(() => {
+      // Keep the chip while focus is inside its dropdown
+      if (hasOpenSuggestionDropdown(inputEl)) return;
       hideSuggestion(inputEl);
     }, 200);
   };
@@ -134,17 +152,28 @@ export async function processFieldForAutofill(
   const onKeydown = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
       hideSuggestion(inputEl);
+    } else if (e.key === 'ArrowDown' && openSuggestionDropdown(inputEl)) {
+      // Only block the key if a dropdown actually opened
+      e.preventDefault();
     }
+  };
+
+  // Clearing the field (e.g. with Backspace) brings the suggestion back
+  const onInput = () => {
+    if (getFieldValue(inputEl).trim() === '') onFocus();
   };
 
   inputEl.addEventListener('focus', onFocus);
   inputEl.addEventListener('blur', onBlur);
   inputEl.addEventListener('keydown', onKeydown);
+  inputEl.addEventListener('input', onInput);
 
   const cleanup = () => {
+    clearTimeout(blurTimer);
     inputEl.removeEventListener('focus', onFocus);
     inputEl.removeEventListener('blur', onBlur);
     inputEl.removeEventListener('keydown', onKeydown);
+    inputEl.removeEventListener('input', onInput);
     hideSuggestion(inputEl);
   };
 
@@ -187,13 +216,21 @@ function handleAcceptSuggestion(
  * Try to derive values from related fields.
  * E.g., full_name → first_name, last_name
  */
-async function getInferredValues(field: string): Promise<SavedValue[]> {
+async function getInferredValues(
+  field: string,
+  activeProfileId?: string,
+  includeFallback = true,
+): Promise<SavedValue[]> {
+  const profilePayload = activeProfileId
+    ? { profileId: activeProfileId, includeFallback }
+    : {};
+
   // If looking for first_name and full_name exists, derive it
   if (field === 'first_name' || field === 'last_name' || field === 'middle_name') {
     try {
       const response = await sendMessage<SavedValue[]>({
         type: 'GET_VALUES_FOR_FIELD',
-        payload: { field: 'full_name' },
+        payload: { field: 'full_name', ...profilePayload },
       });
 
       if (response.success && response.data && response.data.length > 0) {
@@ -211,6 +248,7 @@ async function getInferredValues(field: string): Promise<SavedValue[]> {
             field: field as SavedValue['field'],
             value: inferredValue,
             label: `From "${fullName.value}"`,
+            profileId: fullName.profileId,
             createdAt: fullName.createdAt,
             updatedAt: fullName.updatedAt,
             usageCount: 0,
@@ -227,11 +265,11 @@ async function getInferredValues(field: string): Promise<SavedValue[]> {
     try {
       const firstResp = await sendMessage<SavedValue[]>({
         type: 'GET_VALUES_FOR_FIELD',
-        payload: { field: 'first_name' },
+        payload: { field: 'first_name', ...profilePayload },
       });
       const lastResp = await sendMessage<SavedValue[]>({
         type: 'GET_VALUES_FOR_FIELD',
-        payload: { field: 'last_name' },
+        payload: { field: 'last_name', ...profilePayload },
       });
 
       if (firstResp.success && firstResp.data?.length && lastResp.success && lastResp.data?.length) {
@@ -241,6 +279,7 @@ async function getInferredValues(field: string): Promise<SavedValue[]> {
           field: 'full_name',
           value: combined,
           label: 'Combined from First + Last',
+          profileId: firstResp.data[0].profileId,
           createdAt: Date.now(),
           updatedAt: Date.now(),
           usageCount: 0,
@@ -254,6 +293,97 @@ async function getInferredValues(field: string): Promise<SavedValue[]> {
   return [];
 }
 
+
+/**
+ * Fill empty, visible, non-sensitive fields using high-confidence saved values.
+ */
+export async function fillEntireForm(
+  customMappings: FieldOverride[],
+  hostname: string,
+  threshold: number,
+  activeProfileId?: string,
+): Promise<number> {
+  const elements = detectFields();
+  let filledCount = 0;
+
+  for (const element of elements) {
+    if (!element.isConnected || isSensitiveElement(element)) continue;
+
+    if (
+      element instanceof HTMLInputElement &&
+      !['text', 'email', 'tel', 'url', 'search', 'number', 'date'].includes(element.type)
+    ) continue;
+
+    if (getFieldValue(element).trim() !== '') continue;
+
+    const metadata = extractFieldMetadata(element);
+    const classifications = classifyField(
+      metadata,
+      customMappings,
+      hostname,
+      getSiblingFieldLabels(element),
+    );
+
+    const bestMatch = classifications[0];
+    if (!bestMatch || bestMatch.confidence < threshold) continue;
+
+    let values: SavedValue[] = [];
+
+    try {
+      const response = await sendMessage<SavedValue[]>({
+        type: 'GET_VALUES_FOR_FIELD',
+        payload: {
+          field: bestMatch.field,
+          ...(activeProfileId ? { profileId: activeProfileId, includeFallback: false } : {}),
+        },
+      });
+
+      if (response.success && response.data) {
+        values = response.data;
+      }
+
+      if (values.length === 0) {
+        values = await getInferredValues(bestMatch.field, activeProfileId, !activeProfileId);
+      }
+    } catch (error) {
+      logger.error('Failed to retrieve value for bulk autofill', error);
+      continue;
+    }
+
+    if (!element.isConnected || isSensitiveElement(element)) continue;
+    if (getFieldValue(element).trim() !== '') continue;
+
+    const value = values[0];
+    if (!value?.value) continue;
+
+    if (
+      element instanceof HTMLSelectElement &&
+      !Array.from(element.options).some(option => option.value === value.value)
+    ) continue;
+
+    setFieldValue(element, value.value);
+
+    if (getFieldValue(element) !== value.value) continue;
+
+    filledCount++;
+
+    if (!value.id.startsWith('inferred-')) {
+      void sendMessage({
+        type: 'UPDATE_VALUE',
+        payload: {
+          id: value.id,
+          updates: {
+            lastUsedAt: Date.now(),
+            usageCount: value.usageCount + 1,
+          },
+        },
+      });
+    }
+  }
+
+  logger.info(`Fill Entire Form completed: ${filledCount} fields filled`);
+  return filledCount;
+}
 /**
  * Get classifications for a field (if already processed).
  */
