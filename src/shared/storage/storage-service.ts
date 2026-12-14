@@ -12,12 +12,24 @@ import type {
   FieldOverride,
   ExtensionSettings,
   ExportData,
+  Profile,
 } from '../types';
 
 export interface StorageService {
+  // ─── Profiles ────────────────────────────────────────────────────
+  getProfiles(): Promise<Profile[]>;
+  saveProfile(profile: Partial<Profile> & { name: string }): Promise<Profile>;
+  updateProfile(id: string, updates: Partial<Profile>): Promise<void>;
+  deleteProfile(id: string): Promise<void>;
+  setActiveProfile(profileId: string): Promise<void>;
+
   // ─── Saved Values ────────────────────────────────────────────────
   getAllValues(): Promise<SavedValue[]>;
-  getValuesForField(field: SemanticField): Promise<SavedValue[]>;
+  getValuesForField(
+    field: SemanticField,
+    profileId?: string,
+    includeFallback?: boolean,
+  ): Promise<SavedValue[]>;
   saveValue(value: SavedValue): Promise<void>;
   updateValue(id: string, updates: Partial<SavedValue>): Promise<void>;
   deleteValue(id: string): Promise<void>;

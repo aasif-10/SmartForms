@@ -1,18 +1,33 @@
-import React, { useState } from 'react';
-import type { SemanticField } from '../../shared/types';
+import React, { useEffect, useState } from 'react';
+import { DEFAULT_PROFILE_ID } from '../../shared/types';
+import type { Profile, SemanticField } from '../../shared/types';
 import { FIELD_TAXONOMY, CATEGORY_CONFIG } from '../../shared/constants/taxonomy';
 
 interface AddValueFormProps {
-  onSave: (field: SemanticField, value: string, label?: string) => Promise<boolean>;
+  onSave: (field: SemanticField, value: string, label?: string, profileId?: string) => Promise<boolean>;
   onCancel: () => void;
+  profiles?: Profile[];
+  activeProfileId?: string;
 }
 
-export const AddValueForm: React.FC<AddValueFormProps> = ({ onSave, onCancel }) => {
+export const AddValueForm: React.FC<AddValueFormProps> = ({
+  onSave,
+  onCancel,
+  profiles,
+  activeProfileId,
+}) => {
   const [field, setField] = useState<SemanticField>('full_name');
   const [value, setValue] = useState('');
   const [label, setLabel] = useState('');
+  const [profileId, setProfileId] = useState(activeProfileId ?? DEFAULT_PROFILE_ID);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (activeProfileId) {
+      setProfileId(activeProfileId);
+    }
+  }, [activeProfileId]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -25,7 +40,8 @@ export const AddValueForm: React.FC<AddValueFormProps> = ({ onSave, onCancel }) 
     setSaving(true);
     setError('');
 
-    const success = await onSave(field, value.trim(), label.trim() || undefined);
+    const targetProfileId = profiles && profiles.length > 0 ? profileId : undefined;
+    const success = await onSave(field, value.trim(), label.trim() || undefined, targetProfileId);
     if (success) {
       setValue('');
       setLabel('');
@@ -88,6 +104,22 @@ export const AddValueForm: React.FC<AddValueFormProps> = ({ onSave, onCancel }) 
           placeholder="e.g., Personal, College, Work"
         />
       </div>
+
+      {profiles && profiles.length > 0 && (
+        <div className="sf-form-group">
+          <label className="sf-form-label" htmlFor="sf-add-profile">Profile</label>
+          <select
+            id="sf-add-profile"
+            className="sf-form-select"
+            value={profileId}
+            onChange={(e) => setProfileId(e.target.value)}
+          >
+            {profiles.map((p) => (
+              <option key={p.id} value={p.id}>{p.name}</option>
+            ))}
+          </select>
+        </div>
+      )}
 
       {error && <div className="sf-form-error" role="alert">{error}</div>}
 

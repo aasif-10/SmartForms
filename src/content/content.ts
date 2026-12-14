@@ -46,7 +46,7 @@ function processFields(added: HTMLElement[]): void {
     fields.set(field, controller);
 
     if (settings.askBeforeSaving) {
-      attachSavePrompt(field, customMappings, hostname);
+      attachSavePrompt(field, customMappings, hostname, settings.activeProfileId);
     }
 
     if (settings.showAutofillSuggestions) {
@@ -55,6 +55,7 @@ function processFields(added: HTMLElement[]): void {
         customMappings,
         hostname,
         controller.signal,
+        settings.activeProfileId,
       ).catch(error => {
         if (!controller.signal.aborted) logger.error('Error processing field', error);
       });
@@ -99,6 +100,7 @@ function applyConfiguration(changes: Record<string, chrome.storage.StorageChange
   if (initialized && (
     mappingsChange ||
     previous.enabled !== settings.enabled ||
+    previous.activeProfileId !== settings.activeProfileId ||
     isExcludedDomain(hostname, previous.excludedDomains) !== isExcludedDomain(hostname, settings.excludedDomains) ||
     previous.showAutofillSuggestions !== settings.showAutofillSuggestions ||
     previous.askBeforeSaving !== settings.askBeforeSaving
@@ -132,6 +134,7 @@ chrome.runtime?.onMessage?.addListener?.(
           customMappings,
           hostname,
           settings.autoFillThreshold,
+          settings.activeProfileId,
         );
 
         sendResponse({ success: true, data: { count } });
