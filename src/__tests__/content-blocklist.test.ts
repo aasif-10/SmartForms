@@ -6,6 +6,7 @@ const { detectFields, startObserving } = vi.hoisted(() => ({
   startObserving: vi.fn(),
 }));
 vi.mock('../content/field-detector', () => ({ detectFields }));
+vi.mock('../content/page-heuristic', () => ({ shouldRunOnPage: () => true }));
 vi.mock('../content/observer', () => ({ startObserving, stopObserving: vi.fn() }));
 
 beforeEach(() => {

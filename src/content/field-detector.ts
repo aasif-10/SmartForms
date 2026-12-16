@@ -40,6 +40,9 @@ export function detectFields(root: ParentNode = document): HTMLElement[] {
     // Skip fields inside our own shadow container
     if (el.closest('#smartform-saver-shadow-host')) continue;
 
+    // Skip search boxes (type="search", role="searchbox", or inside a search landmark)
+    if (isSearchField(el)) continue;
+
     // Skip sensitive fields
     if (isSensitiveElement(el)) continue;
 
@@ -283,6 +286,15 @@ function isVisible(element: HTMLElement): boolean {
   }
   const style = window.getComputedStyle(element);
   return style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0';
+}
+
+/** True for search bars: type="search", role="searchbox", or inside a search landmark. */
+export function isSearchField(element: HTMLElement): boolean {
+  return (
+    (element as HTMLInputElement).type === 'search' ||
+    element.getAttribute('role') === 'searchbox' ||
+    element.closest('[role="search"]') !== null
+  );
 }
 
 function isLabelLike(element: Element): boolean {
