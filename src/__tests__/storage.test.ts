@@ -210,6 +210,45 @@ describe('ChromeStorageService', () => {
       expect(result.imported).toBe(1);
       expect(result.skipped).toBe(1);
     });
+
+    it('should delete existing values when importing with replace', async () => {
+      const first: ExportData = {
+        version: EXPORT_VERSION,
+        exportedAt: Date.now(),
+        values: [{ field: 'email', value: 'old@example.com' }],
+      };
+      await chromeStorage.importData(first, 'merge');
+
+      const replacement: ExportData = {
+        version: EXPORT_VERSION,
+        exportedAt: Date.now(),
+        values: [{ field: 'email', value: 'new@example.com' }],
+      };
+      const result = await chromeStorage.importData(replacement, 'replace');
+      expect(result.imported).toBe(1);
+
+      const all = await chromeStorage.getAllValues();
+      expect(all.map((value) => value.value)).toEqual(['new@example.com']);
+    });
+
+    it('should keep existing values when importing with merge', async () => {
+      const first: ExportData = {
+        version: EXPORT_VERSION,
+        exportedAt: Date.now(),
+        values: [{ field: 'email', value: 'old@example.com' }],
+      };
+      await chromeStorage.importData(first, 'merge');
+
+      const extra: ExportData = {
+        version: EXPORT_VERSION,
+        exportedAt: Date.now(),
+        values: [{ field: 'phone', value: '555' }],
+      };
+      await chromeStorage.importData(extra, 'merge');
+
+      const all = await chromeStorage.getAllValues();
+      expect(all.map((value) => value.value).sort()).toEqual(['555', 'old@example.com']);
+    });
   });
 
   // ─── Settings ──────────────────────────────────────────────────
