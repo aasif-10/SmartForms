@@ -57,7 +57,7 @@ describe('AddValueForm', () => {
     expect(screen.getByRole('button', { name: 'Save field' })).toBeEnabled();
   });
 
-  it('calls onSave(field, value, label) and cancels after a successful submit', async () => {
+  it('calls onSave(field, value, label, profileId) and cancels after a successful submit', async () => {
     const onSave = vi.fn().mockResolvedValue(true);
     const onCancel = vi.fn();
 
@@ -75,7 +75,7 @@ describe('AddValueForm', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save field' }));
 
     await waitFor(() => {
-      expect(onSave).toHaveBeenCalledWith('email', 'ada@example.com', 'Work');
+      expect(onSave).toHaveBeenCalledWith('email', 'ada@example.com', 'Work', undefined);
     });
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
