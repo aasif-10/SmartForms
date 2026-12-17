@@ -216,7 +216,10 @@ export type MessageType =
   | 'CLEAR_ALL_DATA'
   | 'CLASSIFY_FIELD'
   | 'GET_SUGGESTIONS'
-  | 'FILL_FORM';
+  | 'FILL_FORM'
+  | 'REGISTER_FRAME'
+  | 'UNREGISTER_FRAME'
+  | 'FILL_ACTIVE_TAB_FORM';
 
 export interface ExtensionMessage {
   type: MessageType;

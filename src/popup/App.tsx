@@ -51,8 +51,21 @@ export const App: React.FC = () => {
         return;
       }
 
-      const response = await chrome.tabs.sendMessage(tab.id, {
-        type: 'FILL_FORM',
+      const response = await new Promise<{
+        success?: boolean;
+        data?: { count?: number };
+        error?: string;
+      }>((resolve) => {
+        chrome.runtime.sendMessage(
+          { type: 'FILL_ACTIVE_TAB_FORM', payload: { tabId: tab.id } },
+          (res) => {
+            if (chrome.runtime.lastError) {
+              resolve({ success: false, error: chrome.runtime.lastError.message });
+            } else {
+              resolve(res ?? { success: false, error: 'Could not fill this page.' });
+            }
+          },
+        );
       });
 
       if (!response?.success) {
