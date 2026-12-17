@@ -31,7 +31,7 @@ const DEBOUNCE_MS = 250;
  * Field selectors to watch for.
  */
 const FIELD_SELECTORS = [
-  'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"])',
+  'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([type="search"])',
   'textarea',
   'select',
   '[contenteditable="true"]',
