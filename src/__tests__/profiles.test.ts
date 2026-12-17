@@ -267,7 +267,7 @@ describe('Content script active profile sync & FILL_FORM', () => {
     });
 
     document.body.innerHTML =
-      '<label for="email">Email</label><input type="email" id="email" style="position: fixed" />';
+      '<form><label for="email">Email</label><input type="email" id="email" style="position: fixed" /><input type="text" name="a" /><input type="text" name="b" /></form>';
   });
 
   afterEach(() => {
