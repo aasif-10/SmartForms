@@ -10,6 +10,12 @@
  */
 
 import { logger } from '../shared/utils/logger';
+import {
+  CONTROL_SELECTORS,
+  getControlledListboxIds,
+  isRadioGroupRepresentative,
+  isRadioInput,
+} from './control-utils';
 
 type FieldCallback = (fields: HTMLElement[]) => void;
 
@@ -30,15 +36,7 @@ const DEBOUNCE_MS = 250;
 /**
  * Field selectors to watch for.
  */
-const FIELD_SELECTORS = [
-  'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([type="search"])',
-  'textarea',
-  'select',
-  '[contenteditable="true"]',
-  '[role="textbox"]',
-  '[role="combobox"]',
-  '[role="listbox"]',
-].join(',');
+const FIELD_SELECTORS = CONTROL_SELECTORS;
 
 /**
  * Start observing the DOM for new form fields.
@@ -112,6 +110,8 @@ function processNewFields(): void {
   if (!onNewFields) return;
 
   const allFields = document.querySelectorAll<HTMLElement>(FIELD_SELECTORS);
+  const controlledListboxIds = getControlledListboxIds(allFields);
+
   const newFields: HTMLElement[] = [];
 
   for (const field of allFields) {
@@ -120,6 +120,14 @@ function processNewFields(): void {
       if (field.closest('#smartform-saver-shadow-host')) continue;
 
       processedElements.add(field);
+
+      if (field.getAttribute('role') === 'listbox' && field.id && controlledListboxIds.has(field.id)) {
+        continue;
+      }
+      if (isRadioInput(field) && !isRadioGroupRepresentative(field)) {
+        continue;
+      }
+
       newFields.push(field);
     }
   }

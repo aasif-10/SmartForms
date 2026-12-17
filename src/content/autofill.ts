@@ -22,7 +22,17 @@ import { detectFields, extractFieldMetadata, getSiblingFieldLabels } from './fie
 import { classifyField } from '../shared/classifier/field-classifier';
 import { splitFullName } from '../shared/classifier/name-resolver';
 import { FIELD_TAXONOMY } from '../shared/constants/taxonomy';
-import { isSensitiveElement } from '../shared/constants/sensitive';
+import { isSensitiveElement, isSensitiveText } from '../shared/constants/sensitive';
+import {
+  applyControlValue,
+  findMatchingSelectOption,
+  getControlValue,
+  getRadioGroupMembers,
+  isAriaDropdown,
+  isAriaRadioGroup,
+  isRadioInput,
+  matchesControlValue,
+} from './control-utils';
 import {
   showSuggestion,
   hideSuggestion,
@@ -55,6 +65,10 @@ export async function processFieldForAutofill(
 
   // Extract metadata and classify
   const metadata = extractFieldMetadata(element);
+  if (isSensitiveText(metadata.combinedText)) {
+    logger.debug('Skipping sensitive field metadata for autofill');
+    return [];
+  }
   const siblingLabels = getSiblingFieldLabels(element);
   const classifications = classifyField(metadata, customMappings, hostname, siblingLabels);
 
@@ -102,57 +116,63 @@ export async function processFieldForAutofill(
 
   const valuesToShow = savedValues.length > 0 ? savedValues : inferredValues;
 
-  // Set up focus/blur handlers
-  const inputEl = element as HTMLInputElement;
+  // Set up focus/blur handlers across single controls and radio/ARIA groups
+  const radioMembers = isRadioInput(element) ? getRadioGroupMembers(element) : [];
+  const targets: HTMLElement[] = radioMembers.length > 0 ? radioMembers : [element];
+  const usesGroupFocus = isAriaRadioGroup(element) || isAriaDropdown(element);
 
   let blurTimer: ReturnType<typeof setTimeout> | undefined;
   const onFocus = () => {
     clearTimeout(blurTimer);
-    const currentValue = getFieldValue(inputEl);
+    const currentValue = getControlValue(element);
 
     if (valuesToShow.length === 0) return;
 
     // Empty field → show suggestion
     if (!currentValue || currentValue.trim() === '') {
       showSuggestion(
-        inputEl,
+        element,
         valuesToShow,
         fieldLabel,
         isInferred,
-        (selected) => handleAcceptSuggestion(inputEl, selected),
+        (selected) => { void handleAcceptSuggestion(element, selected); },
         () => { /* dismissed */ }
       );
       return;
     }
 
     // Field has a value that matches saved → do nothing
-    const matches = valuesToShow.some((v) => v.value === currentValue);
+    const matches = valuesToShow.some((v) => matchesControlValue(element, v.value));
     if (matches) return;
 
     // Field has a different value → show "saved value available"
     showSuggestion(
-      inputEl,
+      element,
       valuesToShow,
       `Saved ${fieldLabel}`,
       isInferred,
-      (selected) => handleAcceptSuggestion(inputEl, selected),
+      (selected) => { void handleAcceptSuggestion(element, selected); },
       () => { /* dismissed */ }
     );
   };
 
-  const onBlur = () => {
+  const onBlur = (e: FocusEvent) => {
+    const related = e.relatedTarget as Node | null;
+    if (related && (element.contains(related) || targets.some((t) => t === related))) {
+      return;
+    }
     // Delay to allow click on suggestion
     blurTimer = setTimeout(() => {
       // Keep the chip while focus is inside its dropdown
-      if (hasOpenSuggestionDropdown(inputEl)) return;
-      hideSuggestion(inputEl);
+      if (hasOpenSuggestionDropdown(element)) return;
+      hideSuggestion(element);
     }, 200);
   };
 
   const onKeydown = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
-      hideSuggestion(inputEl);
-    } else if (e.key === 'ArrowDown' && openSuggestionDropdown(inputEl)) {
+      hideSuggestion(element);
+    } else if (e.key === 'ArrowDown' && openSuggestionDropdown(element)) {
       // Only block the key if a dropdown actually opened
       e.preventDefault();
     }
@@ -160,27 +180,35 @@ export async function processFieldForAutofill(
 
   // Clearing the field (e.g. with Backspace) brings the suggestion back
   const onInput = () => {
-    if (getFieldValue(inputEl).trim() === '') onFocus();
+    if (getControlValue(element).trim() === '') onFocus();
   };
 
-  inputEl.addEventListener('focus', onFocus);
-  inputEl.addEventListener('blur', onBlur);
-  inputEl.addEventListener('keydown', onKeydown);
-  inputEl.addEventListener('input', onInput);
+  const focusEvent = usesGroupFocus ? 'focusin' : 'focus';
+  const blurEvent = usesGroupFocus ? 'focusout' : 'blur';
+
+  for (const target of targets) {
+    target.addEventListener(focusEvent, onFocus);
+    target.addEventListener(blurEvent, onBlur);
+    target.addEventListener('keydown', onKeydown);
+    target.addEventListener('input', onInput);
+  }
 
   const cleanup = () => {
     clearTimeout(blurTimer);
-    inputEl.removeEventListener('focus', onFocus);
-    inputEl.removeEventListener('blur', onBlur);
-    inputEl.removeEventListener('keydown', onKeydown);
-    inputEl.removeEventListener('input', onInput);
-    hideSuggestion(inputEl);
+    for (const target of targets) {
+      target.removeEventListener(focusEvent, onFocus);
+      target.removeEventListener(blurEvent, onBlur);
+      target.removeEventListener('keydown', onKeydown);
+      target.removeEventListener('input', onInput);
+    }
+    hideSuggestion(element);
   };
 
   autofillFields.set(element, { classifications, cleanup });
 
-  // If field is currently focused and empty, show suggestion immediately
-  if (document.activeElement === element) {
+  // If field (or a member of its group) is currently focused, show suggestion immediately
+  const activeEl = document.activeElement;
+  if (activeEl === element || (activeEl && (element.contains(activeEl) || targets.includes(activeEl as HTMLElement)))) {
     onFocus();
   }
 
@@ -190,12 +218,16 @@ export async function processFieldForAutofill(
 /**
  * Handle when a user accepts a suggestion.
  */
-function handleAcceptSuggestion(
-  field: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement,
+async function handleAcceptSuggestion(
+  field: HTMLElement,
   savedValue: SavedValue
-): void {
+): Promise<void> {
   // Set the value
-  setFieldValue(field, savedValue.value);
+  const applied = await applyControlValue(field, savedValue.value);
+  if (!applied) {
+    logger.debug(`Could not apply suggestion for field: ${savedValue.field}`);
+    return;
+  }
 
   // Update usage count
   sendMessage({
@@ -311,12 +343,13 @@ export async function fillEntireForm(
 
     if (
       element instanceof HTMLInputElement &&
-      !['text', 'email', 'tel', 'url', 'search', 'number', 'date'].includes(element.type)
+      !['text', 'email', 'tel', 'url', 'search', 'number', 'date', 'radio'].includes(element.type.toLowerCase())
     ) continue;
 
-    if (getFieldValue(element).trim() !== '') continue;
+    if (getControlValue(element).trim() !== '') continue;
 
     const metadata = extractFieldMetadata(element);
+    if (isSensitiveText(metadata.combinedText)) continue;
     const classifications = classifyField(
       metadata,
       customMappings,
@@ -351,19 +384,19 @@ export async function fillEntireForm(
     }
 
     if (!element.isConnected || isSensitiveElement(element)) continue;
-    if (getFieldValue(element).trim() !== '') continue;
+    if (getControlValue(element).trim() !== '') continue;
 
     const value = values[0];
     if (!value?.value) continue;
 
     if (
       element instanceof HTMLSelectElement &&
-      !Array.from(element.options).some(option => option.value === value.value)
+      !findMatchingSelectOption(element, value.value)
     ) continue;
 
-    setFieldValue(element, value.value);
+    const applied = await applyControlValue(element, value.value);
 
-    if (getFieldValue(element) !== value.value) continue;
+    if (!applied || !matchesControlValue(element, value.value)) continue;
 
     filledCount++;
 
@@ -403,44 +436,6 @@ export function cleanupField(element: HTMLElement): void {
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────
-
-function getFieldValue(element: HTMLElement): string {
-  if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement) {
-    return element.value;
-  }
-  if (element.getAttribute('contenteditable') === 'true' || element.getAttribute('role') === 'textbox') {
-    return element.textContent ?? '';
-  }
-  return '';
-}
-
-function setFieldValue(element: HTMLElement, value: string): void {
-  if (element instanceof HTMLInputElement) {
-    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
-    if (setter) {
-      setter.call(element, value);
-    } else {
-      element.value = value;
-    }
-    element.dispatchEvent(new Event('input', { bubbles: true }));
-    element.dispatchEvent(new Event('change', { bubbles: true }));
-  } else if (element instanceof HTMLTextAreaElement) {
-    const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
-    if (setter) {
-      setter.call(element, value);
-    } else {
-      element.value = value;
-    }
-    element.dispatchEvent(new Event('input', { bubbles: true }));
-    element.dispatchEvent(new Event('change', { bubbles: true }));
-  } else if (element instanceof HTMLSelectElement) {
-    element.value = value;
-    element.dispatchEvent(new Event('change', { bubbles: true }));
-  } else if (element.getAttribute('contenteditable') === 'true' || element.getAttribute('role') === 'textbox') {
-    element.textContent = value;
-    element.dispatchEvent(new Event('input', { bubbles: true }));
-  }
-}
 
 function sendMessage<T>(message: ExtensionMessage): Promise<ExtensionResponse<T>> {
   return new Promise((resolve) => {
