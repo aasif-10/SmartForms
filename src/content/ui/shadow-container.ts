@@ -84,16 +84,26 @@ export function positionNearElement(
   overlay.style.top = `${rect.bottom + (offset.top ?? 4)}px`;
   overlay.style.pointerEvents = 'auto';
 
-  // Ensure it doesn't go off-screen to the right
+  // Ensure it stays clamped inside the active frame/viewport
   window.requestAnimationFrame(() => {
     const overlayRect = overlay.getBoundingClientRect();
+    let left = overlayRect.left;
     if (overlayRect.right > window.innerWidth - 8) {
-      overlay.style.left = `${window.innerWidth - overlayRect.width - 8}px`;
+      left = window.innerWidth - overlayRect.width - 8;
     }
-    // Ensure it doesn't go off-screen at the bottom
+    if (left < 8) {
+      left = 8;
+    }
+    overlay.style.left = `${left}px`;
+
+    let top = overlayRect.top;
     if (overlayRect.bottom > window.innerHeight - 8) {
-      overlay.style.top = `${rect.top - overlayRect.height - 4}px`;
+      top = rect.top - overlayRect.height - 4;
     }
+    if (top < 8) {
+      top = 8;
+    }
+    overlay.style.top = `${top}px`;
   });
 }
 

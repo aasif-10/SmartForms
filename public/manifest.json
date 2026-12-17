@@ -18,7 +18,8 @@
     {
       "matches": ["<all_urls>"],
       "js": ["content/loader.js"],
-      "run_at": "document_idle"
+      "run_at": "document_idle",
+      "all_frames": true
     }
   ],
   "action": {

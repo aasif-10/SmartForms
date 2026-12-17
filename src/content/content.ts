@@ -72,6 +72,7 @@ function cleanup(): void {
 function refreshFields(): void {
   cleanup();
   if (
+    !document.body ||
     !settings.enabled ||
     isExcludedDomain(hostname, settings.excludedDomains) ||
     (!settings.showAutofillSuggestions && !settings.askBeforeSaving)
@@ -79,6 +80,17 @@ function refreshFields(): void {
 
   startObserving(processFields);
   processFields(detectFields());
+}
+
+function notifySubframeLifecycle(type: 'REGISTER_FRAME' | 'UNREGISTER_FRAME'): void {
+  if (window.self === window.top) return;
+  try {
+    chrome.runtime?.sendMessage?.({ type }, () => {
+      void chrome.runtime?.lastError;
+    });
+  } catch {
+    // Extension context may be invalidated during unload
+  }
 }
 
 function applyConfiguration(changes: Record<string, chrome.storage.StorageChange>, area: string): void {
@@ -165,6 +177,7 @@ async function initialize(): Promise<void> {
   changedDuringLoad.clear();
   initialized = true;
   logger.setLevel(settings.logLevel);
+  notifySubframeLifecycle('REGISTER_FRAME');
   refreshFields();
 }
 
@@ -178,6 +191,7 @@ if (document.readyState === 'loading') {
 
 window.addEventListener('unload', () => {
   disposed = true;
+  notifySubframeLifecycle('UNREGISTER_FRAME');
   chrome.storage.onChanged.removeListener(applyConfiguration);
   cleanup();
 }, { once: true });
