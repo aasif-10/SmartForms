@@ -52,6 +52,13 @@ export function isRadioGroupControl(element: Element): boolean {
   return isRadioInput(element) || isAriaRadioGroup(element);
 }
 
+function escapeCssAttrValue(value: string): string {
+  if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+    return CSS.escape(value);
+  }
+  return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+}
+
 /**
  * Get all native radio inputs belonging to the same logical group as `radio`.
  */
@@ -61,9 +68,7 @@ export function getRadioGroupMembers(radio: HTMLInputElement): HTMLInputElement[
   if (!name) return [radio];
 
   const scope: ParentNode = radio.form ?? radio.closest('[role="form"], fieldset') ?? document;
-  const escapedName = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
-    ? CSS.escape(name)
-    : name.replace(/"/g, '\\"');
+  const escapedName = escapeCssAttrValue(name);
   const candidates = scope.querySelectorAll<HTMLInputElement>(
     `input[type="radio"][name="${escapedName}"]`,
   );
@@ -117,9 +122,7 @@ export function cleanControlText(text: string): string {
 export function getRadioOptionLabel(radio: HTMLInputElement): string {
   const id = radio.getAttribute('id');
   if (id) {
-    const escapedId = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
-      ? CSS.escape(id)
-      : id;
+    const escapedId = escapeCssAttrValue(id);
     const explicit = document.querySelector<HTMLLabelElement>(`label[for="${escapedId}"]`);
     if (explicit?.textContent) {
       return cleanControlText(explicit.textContent);

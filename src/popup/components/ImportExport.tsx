@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import type { ExportData } from '../../shared/types';
+import { ConfirmDialog } from './ConfirmDialog';
 import { ExportIcon, ImportIcon, TrashIcon } from './Icons';
 
 interface ImportExportProps {
@@ -8,11 +9,15 @@ interface ImportExportProps {
   onClearAll: () => Promise<boolean>;
 }
 
+type ImportStrategy = 'merge' | 'replace';
+
 export const ImportExport: React.FC<ImportExportProps> = ({ onExport, onImport, onClearAll }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [statusType, setStatusType] = useState<'success' | 'error'>('success');
   const [showClearConfirm, setShowClearConfirm] = useState(false);
+  const [strategy, setStrategy] = useState<ImportStrategy>('merge');
+  const [pendingReplace, setPendingReplace] = useState<ExportData | null>(null);
 
   const handleExport = async () => {
     setStatus(null);
@@ -34,6 +39,22 @@ export const ImportExport: React.FC<ImportExportProps> = ({ onExport, onImport, 
     fileInputRef.current?.click();
   };
 
+  const runImport = async (data: ExportData, chosen: ImportStrategy) => {
+    try {
+      const result = await onImport(data, chosen);
+      if (result) {
+        setStatus(`Imported ${result.imported} values (${result.skipped} skipped)`);
+        setStatusType('success');
+      } else {
+        setStatus('Import failed. No data was changed.');
+        setStatusType('error');
+      }
+    } catch {
+      setStatus('Import failed. No data was changed.');
+      setStatusType('error');
+    }
+  };
+
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -51,23 +72,36 @@ export const ImportExport: React.FC<ImportExportProps> = ({ onExport, onImport, 
         return;
       }
 
-      const result = await onImport(data, 'merge');
-      if (result) {
-        setStatus(`Imported ${result.imported} values (${result.skipped} skipped)`);
-        setStatusType('success');
-      } else {
-        setStatus('Import failed. No data was changed.');
-        setStatusType('error');
+      if (strategy === 'replace') {
+        // Nothing is written until the user confirms: replacing deletes current data.
+        setPendingReplace(data);
+        return;
       }
+
+      await runImport(data, 'merge');
     } catch {
       setStatus('Invalid backup file. Please check the file format.');
       setStatusType('error');
+    } finally {
+      // Reset file input, so the same file can be chosen again after a cancel.
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
     }
+  };
 
-    // Reset file input
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
+  const handleReplaceConfirmed = async () => {
+    const data = pendingReplace;
+    setPendingReplace(null);
+    if (data) {
+      await runImport(data, 'replace');
     }
+  };
+
+  const handleReplaceCancelled = () => {
+    setPendingReplace(null);
+    setStatus('Import cancelled. No data was changed.');
+    setStatusType('success');
   };
 
   const handleClearAll = async () => {
@@ -93,6 +127,36 @@ export const ImportExport: React.FC<ImportExportProps> = ({ onExport, onImport, 
           <ImportIcon size={14} />
           <span>Import data</span>
         </button>
+
+        <fieldset className="sf-ie-strategy">
+          <legend className="sf-ie-strategy-title">When importing</legend>
+          <label className="sf-ie-option">
+            <input
+              type="radio"
+              name="sf-import-strategy"
+              value="merge"
+              checked={strategy === 'merge'}
+              onChange={() => setStrategy('merge')}
+            />
+            <span className="sf-ie-option-text">
+              <span className="sf-ie-option-label">Merge with existing data</span>
+              <span className="sf-ie-option-hint">Keep your data and add what the backup has.</span>
+            </span>
+          </label>
+          <label className="sf-ie-option">
+            <input
+              type="radio"
+              name="sf-import-strategy"
+              value="replace"
+              checked={strategy === 'replace'}
+              onChange={() => setStrategy('replace')}
+            />
+            <span className="sf-ie-option-text">
+              <span className="sf-ie-option-label">Replace all existing data</span>
+              <span className="sf-ie-option-hint">Delete your data and use the backup instead.</span>
+            </span>
+          </label>
+        </fieldset>
 
         <input
           ref={fileInputRef}
@@ -131,6 +195,18 @@ export const ImportExport: React.FC<ImportExportProps> = ({ onExport, onImport, 
         <div className={`sf-ie-status sf-ie-status-${statusType}`} role="alert">
           {status}
         </div>
+      )}
+
+      {pendingReplace && (
+        <ConfirmDialog
+          title="Replace all data?"
+          message="Your saved values, profiles and mappings will be deleted and replaced with the backup. This cannot be undone."
+          confirmLabel="Replace all data"
+          cancelLabel="Cancel"
+          variant="danger"
+          onConfirm={handleReplaceConfirmed}
+          onCancel={handleReplaceCancelled}
+        />
       )}
     </div>
   );
