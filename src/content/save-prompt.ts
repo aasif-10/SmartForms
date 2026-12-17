@@ -22,7 +22,14 @@ import type {
 } from '../shared/types';
 import { extractFieldMetadata, getSiblingFieldLabels } from './field-detector';
 import { classifyField } from '../shared/classifier/field-classifier';
-import { isSensitiveElement } from '../shared/constants/sensitive';
+import { isSensitiveElement, isSensitiveText } from '../shared/constants/sensitive';
+import {
+  getControlValue,
+  getRadioGroupMembers,
+  isAriaDropdown,
+  isAriaRadioGroup,
+  isRadioInput,
+} from './control-utils';
 import { showSaveDialog, hideSaveDialog } from './ui/save-dialog';
 import type { SaveDialogResult } from './ui/save-dialog';
 import { generateId } from '../shared/utils/id';
@@ -48,34 +55,64 @@ export function attachSavePrompt(
 ): void {
   if (promptFields.has(element)) return;
 
-  const inputEl = element as HTMLInputElement;
+  const radioMembers = isRadioInput(element) ? getRadioGroupMembers(element) : [];
+  const targets: HTMLElement[] = radioMembers.length > 0 ? radioMembers : [element];
+  const isAriaGroupOrDropdown = isAriaRadioGroup(element) || isAriaDropdown(element);
+
   let active = true;
   const isActive = () => active && element.isConnected;
 
-  const handleBlur = () => {
-    // Debounce: wait a moment after blur before checking
+  const scheduleCheck = () => {
     const existingTimer = promptTimers.get(element);
     if (existingTimer) clearTimeout(existingTimer);
 
     const timer = setTimeout(() => {
-      checkAndPrompt(inputEl, customMappings, hostname, isActive, activeProfileId);
+      void checkAndPrompt(element, customMappings, hostname, isActive, activeProfileId);
     }, 500);
 
     promptTimers.set(element, timer);
   };
 
-  const handleChange = () => {
-    handleBlur();
+  const handleBlur = (e: FocusEvent) => {
+    const related = e.relatedTarget as Node | null;
+    if (related && (element.contains(related) || targets.some((t) => t === related))) {
+      return;
+    }
+    scheduleCheck();
   };
 
-  inputEl.addEventListener('blur', handleBlur);
-  inputEl.addEventListener('change', handleChange);
+  const handleChange = () => {
+    scheduleCheck();
+  };
+
+  const handleAriaClick = (e: MouseEvent) => {
+    const target = e.target as Element | null;
+    if (!target) return;
+    if (target.closest('[role="radio"], [role="option"]')) {
+      scheduleCheck();
+    }
+  };
+
+  const blurEvent = isAriaGroupOrDropdown ? 'focusout' : 'blur';
+
+  for (const target of targets) {
+    target.addEventListener(blurEvent, handleBlur);
+    target.addEventListener('change', handleChange);
+    if (isAriaGroupOrDropdown) {
+      target.addEventListener('click', handleAriaClick);
+    }
+  }
 
   const cleanup = () => {
     active = false;
-    inputEl.removeEventListener('blur', handleBlur);
-    inputEl.removeEventListener('change', handleChange);
-    hideSaveDialog(inputEl);
+    for (const target of targets) {
+      target.removeEventListener(blurEvent, handleBlur);
+      target.removeEventListener('change', handleChange);
+      if (isAriaGroupOrDropdown) {
+        target.removeEventListener('click', handleAriaClick);
+      }
+    }
+    hideSaveDialog(element);
     const timer = promptTimers.get(element);
     clearTimeout(timer);
     promptTimers.delete(element);
@@ -99,7 +136,7 @@ export function detachSavePrompt(element: HTMLElement): void {
  * Check if a field has a new value worth saving and show the prompt.
  */
 async function checkAndPrompt(
-  element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement,
+  element: HTMLElement,
   customMappings: FieldOverride[],
   hostname: string,
   isActive: () => boolean,
@@ -108,7 +145,7 @@ async function checkAndPrompt(
   if (!isActive()) return;
 
   // Get current value
-  const value = getFieldValue(element).trim();
+  const value = getControlValue(element).trim();
 
   // Skip empty, very short, or password-like values
   if (!value || value.length < 1) return;
@@ -116,6 +153,7 @@ async function checkAndPrompt(
 
   // Classify the field
   const metadata = extractFieldMetadata(element);
+  if (isSensitiveText(metadata.combinedText)) return;
   const siblingLabels = getSiblingFieldLabels(element);
   const classifications = classifyField(metadata, customMappings, hostname, siblingLabels);
 
@@ -239,16 +277,6 @@ async function saveCustomMapping(
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────
-
-function getFieldValue(element: HTMLElement): string {
-  if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement) {
-    return element.value;
-  }
-  if (element.getAttribute('contenteditable') === 'true' || element.getAttribute('role') === 'textbox') {
-    return element.textContent ?? '';
-  }
-  return '';
-}
 
 function getFieldIdentity(el: HTMLElement): string {
   return el.getAttribute('name') || el.getAttribute('id') || el.getAttribute('aria-label') || String(Math.random());
