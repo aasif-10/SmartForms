@@ -301,3 +301,11 @@ body {
 .sf-mapping-hostname { font-size: 11px; color: var(--sf-text-tertiary); }
 .sf-mapping-success { color: var(--sf-success); font-size: 13px; padding: 8px 10px; margin-bottom: 12px; border-radius: var(--sf-radius-sm); background: rgba(34, 197, 94, 0.1); }
 .sf-mappings-empty { color: var(--sf-text-tertiary); font-size: 13px; padding: 16px 0; }
+
+/* Profiles */
+.sf-profiles-manager { max-width: 560px; }
+.sf-profiles-list { display: flex; flex-direction: column; gap: 4px; }
+.sf-profile-actions { display: flex; flex-wrap: wrap; gap: 6px; flex-shrink: 0; }
+.sf-profile-edit-row { min-width: 220px; }
+.sf-value-profile-badge { font-size: 10px; font-weight: 600; color: var(--sf-accent); background: rgba(6, 182, 212, 0.12); padding: 1px 6px; border-radius: 100px; }
+.sf-edit-profile-select { margin-bottom: 6px; }

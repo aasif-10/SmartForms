@@ -53,26 +53,30 @@ export function useStorage() {
     loadValues();
   }, [loadValues]);
 
-  const saveValue = useCallback(async (field: SemanticField, value: string, label?: string) => {
-    const now = Date.now();
-    const newValue: SavedValue = {
-      id: generateId(),
-      field,
-      value,
-      label,
-      createdAt: now,
-      updatedAt: now,
-      usageCount: 0,
-    };
+  const saveValue = useCallback(
+    async (field: SemanticField, value: string, label?: string, profileId?: string) => {
+      const now = Date.now();
+      const newValue: SavedValue = {
+        id: generateId(),
+        field,
+        value,
+        label,
+        ...(profileId ? { profileId } : {}),
+        createdAt: now,
+        updatedAt: now,
+        usageCount: 0,
+      };
 
-    const resp = await sendMessage<void>({ type: 'SAVE_VALUE', payload: { value: newValue } });
-    if (resp.success) {
-      await loadValues();
-      return true;
-    }
-    setError(resp.error ?? 'Failed to save');
-    return false;
-  }, [loadValues]);
+      const resp = await sendMessage<void>({ type: 'SAVE_VALUE', payload: { value: newValue } });
+      if (resp.success) {
+        await loadValues();
+        return true;
+      }
+      setError(resp.error ?? 'Failed to save');
+      return false;
+    },
+    [loadValues],
+  );
 
   const updateValue = useCallback(async (id: string, updates: Partial<SavedValue>) => {
     const resp = await sendMessage<void>({

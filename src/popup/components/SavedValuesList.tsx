@@ -1,5 +1,6 @@
 import React from 'react';
-import type { SavedValue } from '../../shared/types';
+import { DEFAULT_PROFILE_ID } from '../../shared/types';
+import type { Profile, SavedValue } from '../../shared/types';
 import { CATEGORY_CONFIG } from '../../shared/constants/taxonomy';
 import { FIELD_TAXONOMY } from '../../shared/constants/taxonomy';
 import { SavedValueCard } from './SavedValueCard';
@@ -13,6 +14,10 @@ interface SavedValuesListProps {
   onEdit: (id: string, updates: Partial<SavedValue>) => void;
   onDelete: (id: string) => void;
   onAddClick: () => void;
+  profiles?: Profile[];
+  showProfileBadge?: boolean;
+  emptyTitle?: string;
+  emptySubtitle?: string;
 }
 
 export const SavedValuesList: React.FC<SavedValuesListProps> = ({
@@ -21,6 +26,10 @@ export const SavedValuesList: React.FC<SavedValuesListProps> = ({
   onEdit,
   onDelete,
   onAddClick,
+  profiles,
+  showProfileBadge = false,
+  emptyTitle,
+  emptySubtitle,
 }) => {
   // Filter values by search query
   const filteredValues = searchQuery
@@ -39,8 +48,11 @@ export const SavedValuesList: React.FC<SavedValuesListProps> = ({
   if (values.length === 0) {
     return (
       <EmptyState
-        title="No saved information yet"
-        subtitle="Fill out a form and SmartForm will offer to save your entries, or add information manually."
+        title={emptyTitle ?? 'No saved information yet'}
+        subtitle={
+          emptySubtitle ??
+          'Fill out a form and SmartForm will offer to save your entries, or add information manually.'
+        }
         icon={<SavedIcon size={32} />}
         action={{ label: 'Add Information', onClick: onAddClick }}
       />
@@ -85,14 +97,21 @@ export const SavedValuesList: React.FC<SavedValuesListProps> = ({
               <span className="sf-category-count">{catValues.length}</span>
             </div>
             <div className="sf-category-card-container">
-              {catValues.map((v) => (
-                <SavedValueCard
-                  key={v.id}
-                  value={v}
-                  onEdit={onEdit}
-                  onDelete={onDelete}
-                />
-              ))}
+              {catValues.map((v) => {
+                const profileName = showProfileBadge && profiles
+                  ? profiles.find((p) => p.id === (v.profileId ?? DEFAULT_PROFILE_ID))?.name
+                  : undefined;
+                return (
+                  <SavedValueCard
+                    key={v.id}
+                    value={v}
+                    onEdit={onEdit}
+                    onDelete={onDelete}
+                    profiles={profiles}
+                    profileName={profileName}
+                  />
+                );
+              })}
             </div>
           </div>
         );

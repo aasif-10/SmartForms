@@ -12,6 +12,7 @@
  * - After save, store a custom mapping if the user disambiguated
  */
 
+import { DEFAULT_PROFILE_ID } from '../shared/types';
 import type {
   ExtensionMessage,
   ExtensionResponse,
@@ -49,7 +50,8 @@ const promptTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
 export function attachSavePrompt(
   element: HTMLElement,
   customMappings: FieldOverride[],
-  hostname: string
+  hostname: string,
+  activeProfileId = DEFAULT_PROFILE_ID,
 ): void {
   if (promptFields.has(element)) return;
 
@@ -137,7 +139,8 @@ async function checkAndPrompt(
   element: HTMLElement,
   customMappings: FieldOverride[],
   hostname: string,
-  isActive: () => boolean
+  isActive: () => boolean,
+  activeProfileId: string,
 ): Promise<void> {
   if (!isActive()) return;
 
@@ -157,14 +160,18 @@ async function checkAndPrompt(
   if (classifications.length === 0) return;
 
   const bestMatch = classifications[0];
-  const promptKey = `${getFieldIdentity(element)}:${bestMatch.field}:${value}`;
+  const promptKey = `${getFieldIdentity(element)}:${activeProfileId}:${bestMatch.field}:${value}`;
   if (promptedValues.has(promptKey)) return;
 
-  // Check if this value is already saved
+  // Check if this value is already saved in the active profile
   try {
     const response = await sendMessage<SavedValue | null>({
       type: 'GET_VALUES_FOR_FIELD',
-      payload: { field: bestMatch.field },
+      payload: {
+        field: bestMatch.field,
+        profileId: activeProfileId,
+        includeFallback: false,
+      },
     });
 
     if (!isActive()) return;
@@ -186,7 +193,7 @@ async function checkAndPrompt(
 
   showSaveDialog(element, value, classifications, async (result: SaveDialogResult) => {
     if (result.action === 'save' && isActive()) {
-      await saveNewValue(result.field, result.value, hostname);
+      await saveNewValue(result.field, result.value, hostname, activeProfileId);
 
       // If the user disambiguated, save a custom mapping
       if (bestMatch.confidence < 0.7 && result.field !== bestMatch.field) {
@@ -205,13 +212,15 @@ async function checkAndPrompt(
 async function saveNewValue(
   field: SemanticField,
   value: string,
-  hostname: string
+  hostname: string,
+  profileId: string,
 ): Promise<void> {
   const now = Date.now();
   const newValue: SavedValue = {
     id: generateId(),
     field,
     value,
+    profileId,
     source: {
       hostname,
       pageTitle: document.title,
