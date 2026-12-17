@@ -13,9 +13,18 @@ import type {
   ExtensionSettings,
   ExportData,
   Profile,
+  VaultStatus,
 } from '../types';
 
 export interface StorageService {
+  // ─── Vault Security ──────────────────────────────────────────────
+  getVaultStatus(): Promise<VaultStatus>;
+  enableVaultLock(passphrase: string): Promise<void>;
+  disableVaultLock(passphrase: string): Promise<void>;
+  changeVaultPassphrase(currentPassphrase: string, nextPassphrase: string): Promise<void>;
+  unlockVault(passphrase: string): Promise<void>;
+  lockVault(): Promise<void>;
+
   // ─── Profiles ────────────────────────────────────────────────────
   getProfiles(): Promise<Profile[]>;
   saveProfile(profile: Partial<Profile> & { name: string }): Promise<Profile>;
