@@ -34,6 +34,9 @@ export function detectFields(root: ParentNode = document): HTMLElement[] {
   const fields: HTMLElement[] = [];
 
   for (const el of elements) {
+    // Search bars are navigation UI, not user data-collection fields.
+    if (isSearchField(el)) continue;
+
     // Skip hidden/invisible fields
     if (!isVisible(el)) continue;
 
