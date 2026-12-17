@@ -13,24 +13,101 @@ import type { FieldMetadata } from '../shared/types';
 import { isSensitiveElement } from '../shared/constants/sensitive';
 import { logger } from '../shared/utils/logger';
 
+const OWN_SHADOW_HOST_ID = 'smartform-saver-shadow-host';
+
+export const FIELD_SELECTORS = [
+  'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([type="image"]):not([type="file"])',
+  'textarea',
+  'select',
+  // Google Forms specific: contenteditable areas
+  '[contenteditable="true"]',
+  // Google Forms text inputs that may not be standard inputs
+  '[role="textbox"]',
+  '[role="combobox"]',
+  '[role="listbox"]',
+].join(',');
+
+let siblingLabelCache = new WeakMap<
+  ParentNode,
+  Array<{ field: HTMLElement; label: string }>
+>();
+
+/** Clear cached sibling labels (called when the DOM mutates). */
+export function invalidateSiblingLabelCache(container?: ParentNode): void {
+  if (container) {
+    siblingLabelCache.delete(container);
+  } else {
+    siblingLabelCache = new WeakMap();
+  }
+}
+
+/** True if `node` lives inside SmartForms' own Shadow DOM host. */
+export function isInsideOwnShadowHost(node: Node): boolean {
+  if (node instanceof Element && (node.id === OWN_SHADOW_HOST_ID || node.closest(`#${OWN_SHADOW_HOST_ID}`))) {
+    return true;
+  }
+  const root = node.getRootNode();
+  return root instanceof ShadowRoot && root.host.id === OWN_SHADOW_HOST_ID;
+}
+
+/** Collect open `ShadowRoot`s under `root`, excluding SmartForms' own overlay host. */
+export function collectOpenShadowRoots(root: ParentNode): ShadowRoot[] {
+  const roots: ShadowRoot[] = [];
+
+  const visit = (node: ParentNode) => {
+    if (node instanceof HTMLElement && node.shadowRoot && node.id !== OWN_SHADOW_HOST_ID) {
+      roots.push(node.shadowRoot);
+      visit(node.shadowRoot);
+    }
+    const children = node.querySelectorAll('*');
+    for (const el of children) {
+      if (el instanceof HTMLElement && el.shadowRoot && el.id !== OWN_SHADOW_HOST_ID) {
+        roots.push(el.shadowRoot);
+        visit(el.shadowRoot);
+      }
+    }
+  };
+
+  visit(root);
+  return roots;
+}
+
 /**
- * Detect all form input fields on the page.
+ * Query elements matching `selector` across `root` (including `root` itself if
+ * it matches) and any nested open `ShadowRoot`s.
+ */
+export function querySelectorAllDeep(root: ParentNode, selector: string): HTMLElement[] {
+  const seen = new Set<HTMLElement>();
+  const results: HTMLElement[] = [];
+
+  const collectIn = (scope: ParentNode) => {
+    if (scope instanceof HTMLElement && scope.id === OWN_SHADOW_HOST_ID) return;
+    if (scope instanceof HTMLElement && scope.matches(selector) && !seen.has(scope)) {
+      seen.add(scope);
+      results.push(scope);
+    }
+    for (const el of scope.querySelectorAll<HTMLElement>(selector)) {
+      if (!seen.has(el)) {
+        seen.add(el);
+        results.push(el);
+      }
+    }
+  };
+
+  collectIn(root);
+  for (const shadow of collectOpenShadowRoots(root)) {
+    collectIn(shadow);
+  }
+
+  return results;
+}
+
+/**
+ * Detect all form input fields on the page (including open Shadow DOM roots).
  * Returns only visible, non-sensitive, non-hidden fields.
  */
 export function detectFields(root: ParentNode = document): HTMLElement[] {
-  const selectors = [
-    'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([type="image"]):not([type="file"])',
-    'textarea',
-    'select',
-    // Google Forms specific: contenteditable areas
-    '[contenteditable="true"]',
-    // Google Forms text inputs that may not be standard inputs
-    '[role="textbox"]',
-    '[role="combobox"]',
-    '[role="listbox"]',
-  ];
-
-  const elements = root.querySelectorAll<HTMLElement>(selectors.join(','));
+  const elements = querySelectorAllDeep(root, FIELD_SELECTORS);
   const fields: HTMLElement[] = [];
 
   for (const el of elements) {
@@ -38,7 +115,7 @@ export function detectFields(root: ParentNode = document): HTMLElement[] {
     if (!isVisible(el)) continue;
 
     // Skip fields inside our own shadow container
-    if (el.closest('#smartform-saver-shadow-host')) continue;
+    if (isInsideOwnShadowHost(el)) continue;
 
     // Skip sensitive fields
     if (isSensitiveElement(el)) continue;
@@ -89,10 +166,16 @@ export function extractFieldMetadata(element: HTMLElement): FieldMetadata {
  * Tries multiple strategies in priority order.
  */
 function findLabel(element: HTMLElement): string {
+  const rootNode = element.getRootNode();
+  const shadowScope = rootNode instanceof ShadowRoot ? rootNode : null;
+
   // Strategy 1: Explicit <label for="...">
   const id = element.getAttribute('id');
   if (id) {
-    const labelEl = document.querySelector<HTMLLabelElement>(`label[for="${CSS.escape(id)}"]`);
+    const labelSelector = `label[for="${CSS.escape(id)}"]`;
+    const labelEl =
+      shadowScope?.querySelector<HTMLLabelElement>(labelSelector) ??
+      document.querySelector<HTMLLabelElement>(labelSelector);
     if (labelEl) {
       return cleanLabelText(labelEl.textContent ?? '');
     }
@@ -113,7 +196,10 @@ function findLabel(element: HTMLElement): string {
   if (labelledBy) {
     const ids = labelledBy.split(/\s+/);
     const texts = ids
-      .map((lid) => document.getElementById(lid)?.textContent ?? '')
+      .map((lid) => {
+        const inShadow = shadowScope?.querySelector(`#${CSS.escape(lid)}`);
+        return (inShadow ?? document.getElementById(lid))?.textContent ?? '';
+      })
       .filter(Boolean);
     if (texts.length > 0) {
       return cleanLabelText(texts.join(' '));
@@ -256,28 +342,49 @@ function extractNearbyText(element: HTMLElement): string {
  * Used for disambiguating "Name" fields.
  */
 export function getSiblingFieldLabels(element: HTMLElement): string[] {
-  const labels: string[] = [];
+  const rootNode = element.getRootNode();
+  const container: ParentNode | null =
+    element.closest('form') ||
+    element.closest('[role="form"]') ||
+    element.closest('[role="list"]') ||
+    (rootNode instanceof ShadowRoot ? rootNode : null) ||
+    element.parentElement?.parentElement?.parentElement ||
+    null;
 
-  // Find the form or a reasonable container
-  const container = element.closest('form') || element.closest('[role="form"]') ||
-    element.closest('[role="list"]') || element.parentElement?.parentElement?.parentElement;
+  if (!container) return [];
 
-  if (!container) return labels;
-
-  const allFields = container.querySelectorAll('input, textarea, select, [role="textbox"]');
-  for (const field of allFields) {
-    if (field === element) continue;
-    const meta = extractFieldMetadata(field as HTMLElement);
-    const label = meta.label || meta.ariaLabel || meta.placeholder;
-    if (label) labels.push(label);
+  let cached = siblingLabelCache.get(container);
+  if (!cached) {
+    const allFields = querySelectorAllDeep(
+      container,
+      'input, textarea, select, [role="textbox"], [role="combobox"], [role="listbox"]',
+    );
+    cached = [];
+    for (const field of allFields) {
+      const meta = extractFieldMetadata(field);
+      const label = meta.label || meta.ariaLabel || meta.placeholder;
+      if (label) {
+        cached.push({ field, label });
+      }
+    }
+    siblingLabelCache.set(container, cached);
   }
 
-  return labels;
+  return cached
+    .filter((item) => item.field !== element)
+    .map((item) => item.label);
 }
 
 // ─── Utilities ────────────────────────────────────────────────────────
 
 function isVisible(element: HTMLElement): boolean {
+  if (
+    element.hasAttribute('hidden') ||
+    element.getAttribute('aria-hidden') === 'true' ||
+    (element as HTMLInputElement).disabled === true
+  ) {
+    return false;
+  }
   if (element.offsetParent === null && element.style.position !== 'fixed') {
     return false;
   }
