@@ -21,7 +21,7 @@ let openDropdown: { field: HTMLElement; element: HTMLElement } | null = null;
  * Show an autofill suggestion near a form field.
  */
 export function showSuggestion(
-  targetField: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement,
+  targetField: HTMLElement,
   savedValues: SavedValue[],
   fieldLabel: string,
   isInferred: boolean,

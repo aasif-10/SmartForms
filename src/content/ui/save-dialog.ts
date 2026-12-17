@@ -37,7 +37,7 @@ export interface SaveDialogResult {
  * Show a save prompt near a form field.
  */
 export function showSaveDialog(
-  targetField: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement,
+  targetField: HTMLElement,
   value: string,
   classifications: FieldClassification[],
   onResult: (result: SaveDialogResult) => void
