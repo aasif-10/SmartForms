@@ -7,6 +7,7 @@ import { isExcludedDomain } from '../shared/utils/excluded-domains';
 import { logger } from '../shared/utils/logger';
 import { detectFields } from './field-detector';
 import { startObserving, stopObserving } from './observer';
+import { shouldRunOnPage } from './page-heuristic';
 import { cleanupField, processFieldForAutofill, fillEntireForm } from './autofill';
 import { attachSavePrompt, detachSavePrompt } from './save-prompt';
 import { destroyShadowContainer } from './ui/shadow-container';
@@ -77,6 +78,13 @@ function refreshFields(): void {
     isExcludedDomain(hostname, settings.excludedDomains) ||
     (!settings.showAutofillSuggestions && !settings.askBeforeSaving)
   ) return;
+
+  // Page-level heuristic: only activate on real forms. Skipping here means
+  // the MutationObserver is never attached on search pages, chat apps, etc.
+  if (!shouldRunOnPage()) {
+    logger.debug('Page does not look like a data-collection form; skipping');
+    return;
+  }
 
   startObserving(processFields);
   processFields(detectFields());
