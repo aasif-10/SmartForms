@@ -372,6 +372,15 @@ function isVisible(element: HTMLElement): boolean {
   return style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0';
 }
 
+/** True for search bars: type="search", role="searchbox", or inside a search landmark. */
+export function isSearchField(element: HTMLElement): boolean {
+  return (
+    (element as HTMLInputElement).type === 'search' ||
+    element.getAttribute('role') === 'searchbox' ||
+    element.closest('[role="search"]') !== null
+  );
+}
+
 function isLabelLike(element: Element): boolean {
   const tag = element.tagName.toLowerCase();
   return (
