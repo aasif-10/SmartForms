@@ -35,6 +35,7 @@ export const FIELD_SELECTORS = [
   '[role="textbox"]',
   '[role="combobox"]',
   '[role="listbox"]',
+  '[role="radiogroup"]',
 ].join(',');
 
 let siblingLabelCache = new WeakMap<
@@ -143,7 +144,9 @@ export function detectFields(root: ParentNode = document): HTMLElement[] {
     if (isSensitiveElement(el)) continue;
 
     if (isRadioGroupControl(el) || isAriaDropdown(el)) {
-      const groupLabel = findLabel(el);
+      const groupLabel = isRadioGroupControl(el)
+        ? findGroupQuestionLabel(el) || findLabel(el)
+        : findLabel(el);
       if (groupLabel && isSensitiveText(groupLabel)) continue;
     }
 
@@ -193,6 +196,13 @@ export function extractFieldMetadata(element: HTMLElement): FieldMetadata {
  * Tries multiple strategies in priority order.
  */
 function findLabel(element: HTMLElement): string {
+  // For radio controls, the group-level question is the field label; an
+  // individual option label (for example, "Male") is not the field name.
+  if (isRadioGroupControl(element)) {
+    const groupLabel = findGroupQuestionLabel(element);
+    if (groupLabel) return groupLabel;
+  }
+
   const rootNode = element.getRootNode();
   const shadowScope = rootNode instanceof ShadowRoot ? rootNode : null;
 
@@ -444,7 +454,7 @@ export function getSiblingFieldLabels(element: HTMLElement): string[] {
   if (!cached) {
     const allFields = querySelectorAllDeep(
       container,
-      'input, textarea, select, [role="textbox"], [role="combobox"], [role="listbox"]',
+      'input, textarea, select, [role="textbox"], [role="combobox"], [role="listbox"], [role="radiogroup"]',
     );
     cached = [];
     for (const field of allFields) {
