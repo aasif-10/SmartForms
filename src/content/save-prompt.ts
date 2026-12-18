@@ -175,6 +175,9 @@ async function checkAndPrompt(
     });
 
     if (!isActive()) return;
+    if (!response.success && response.error?.toLowerCase().includes('locked')) {
+      return;
+    }
     if (response.success && response.data) {
       const existing = Array.isArray(response.data) ? response.data : [response.data];
       const alreadySaved = existing.some((v: SavedValue) => v.value === value);

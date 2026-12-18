@@ -39,6 +39,8 @@ export function useStorage() {
       const resp = await sendMessage<SavedValue[]>({ type: 'GET_ALL_VALUES' });
       if (resp.success && resp.data) {
         setValues(resp.data);
+      } else if (resp.error?.toLowerCase().includes('vault is locked')) {
+        setValues([]);
       } else {
         setError(resp.error ?? 'Failed to load values');
       }

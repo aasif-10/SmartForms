@@ -47,7 +47,19 @@ chrome.runtime.onMessage.addListener(
   }
 );
 
-async function handleMessage(message: ExtensionMessage): Promise<ExtensionResponse> {
+export async function handleMessage(message: ExtensionMessage): Promise<ExtensionResponse> {
+  try {
+    return await dispatchMessage(message);
+  } catch (err) {
+    logger.error(`Message handler error for ${message.type}`, err);
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Unknown error',
+    };
+  }
+}
+
+async function dispatchMessage(message: ExtensionMessage): Promise<ExtensionResponse> {
   const payload = message.payload as Record<string, unknown> | undefined;
 
   switch (message.type) {
@@ -175,6 +187,49 @@ async function handleMessage(message: ExtensionMessage): Promise<ExtensionRespon
       return { success: true, data: result };
     }
 
+    // ─── Vault Security ──────────────────────────────────────────────
+
+    case 'GET_VAULT_STATUS': {
+      const status = await chromeStorage.getVaultStatus();
+      return { success: true, data: status };
+    }
+
+    case 'ENABLE_VAULT_LOCK': {
+      const passphrase = payload?.passphrase as string | undefined;
+      if (!passphrase) return { success: false, error: 'Missing passphrase parameter' };
+      await chromeStorage.enableVaultLock(passphrase);
+      return { success: true };
+    }
+
+    case 'DISABLE_VAULT_LOCK': {
+      const passphrase = payload?.passphrase as string | undefined;
+      if (!passphrase) return { success: false, error: 'Missing passphrase parameter' };
+      await chromeStorage.disableVaultLock(passphrase);
+      return { success: true };
+    }
+
+    case 'CHANGE_VAULT_PASSPHRASE': {
+      const currentPassphrase = payload?.currentPassphrase as string | undefined;
+      const nextPassphrase = payload?.nextPassphrase as string | undefined;
+      if (!currentPassphrase || !nextPassphrase) {
+        return { success: false, error: 'Missing passphrase parameters' };
+      }
+      await chromeStorage.changeVaultPassphrase(currentPassphrase, nextPassphrase);
+      return { success: true };
+    }
+
+    case 'UNLOCK_VAULT': {
+      const passphrase = payload?.passphrase as string | undefined;
+      if (!passphrase) return { success: false, error: 'Missing passphrase parameter' };
+      await chromeStorage.unlockVault(passphrase);
+      return { success: true };
+    }
+
+    case 'LOCK_VAULT': {
+      await chromeStorage.lockVault();
+      return { success: true };
+    }
+
     // ─── Maintenance ──────────────────────────────────────────────
 
     case 'CLEAR_ALL_DATA': {
@@ -189,7 +244,7 @@ async function handleMessage(message: ExtensionMessage): Promise<ExtensionRespon
 
 // ─── Extension Install/Update ─────────────────────────────────────────
 
-chrome.runtime.onInstalled.addListener((details) => {
+chrome.runtime?.onInstalled?.addListener?.((details) => {
   if (details.reason === 'install') {
     logger.info('SmartForm Saver installed');
     chrome.tabs.create({

@@ -1085,3 +1085,42 @@ body {
   padding: 7px 28px 7px 10px;
   font-size: 12px;
 }
+
+/* ─── Vault Lock UI ───────────────────────────────────────────────── */
+
+.sf-lock-btn {
+  margin-right: 8px;
+}
+
+.sf-vault-lock-screen {
+  display: flex;
+  flex-direction: column;
+  padding: 24px 8px;
+}
+
+.sf-vault-lock-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  background: var(--sf-bg-secondary);
+  border: 1px solid var(--sf-border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 auto 14px;
+  color: var(--sf-text-primary);
+}
+
+.sf-vault-lock-title {
+  font-size: 17px;
+  font-weight: 600;
+  text-align: center;
+  margin-bottom: 6px;
+}
+
+.sf-vault-lock-subtitle {
+  font-size: 12px;
+  color: var(--sf-text-secondary);
+  text-align: center;
+  margin-bottom: 18px;
+}

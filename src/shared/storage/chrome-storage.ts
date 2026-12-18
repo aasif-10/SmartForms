@@ -17,9 +17,22 @@ import type {
   ExtensionSettings,
   ExportData,
   Profile,
+  VaultStatus,
 } from '../types';
 import { DEFAULT_PROFILE_ID, DEFAULT_SETTINGS, EXPORT_VERSION } from '../types';
 import type { StorageService } from './storage-service';
+import {
+  PBKDF2_ITERATIONS,
+  createSalt,
+  decryptJson,
+  deriveVaultKey,
+  encryptJson,
+  exportKeyBase64,
+  fromBase64,
+  importKeyBase64,
+  isEncryptedPayload,
+  toBase64,
+} from './crypto-vault';
 import { generateId } from '../utils/id';
 import { normalizeExcludedDomains } from '../utils/excluded-domains';
 import { logger } from '../utils/logger';
@@ -29,7 +42,18 @@ export const KEYS = {
   MAPPINGS: 'sf_mappings',
   SETTINGS: 'sf_settings',
   PROFILES: 'sf_profiles',
+  VAULT_META: 'sf_vault_meta',
 } as const;
+
+const SESSION_KEY = 'sf_vault_session_key';
+const MIN_PASSPHRASE_LENGTH = 4;
+
+interface VaultMetadata {
+  enabled: boolean;
+  salt: string;
+  iterations: number;
+  lastActivityAt?: number;
+}
 
 /** Build the default built-in profiles (Personal, Academic, Work). */
 export function createDefaultProfiles(now = Date.now()): Profile[] {
@@ -41,6 +65,10 @@ export function createDefaultProfiles(now = Date.now()): Profile[] {
 }
 
 class ChromeStorageService implements StorageService {
+  private unlockedKey: CryptoKey | null = null;
+  private activeSalt: Uint8Array | null = null;
+  private activeIterations = PBKDF2_ITERATIONS;
+
   // ─── Internal Helpers ────────────────────────────────────────────
 
   private async get<T>(key: string, defaultValue: T): Promise<T> {
@@ -60,6 +88,241 @@ class ChromeStorageService implements StorageService {
       logger.error(`Storage write failed for key "${key}"`, err);
       throw new Error('Unable to save information. Please try again.');
     }
+  }
+
+  private async remove(key: string): Promise<void> {
+    try {
+      await chrome.storage.local.remove?.(key);
+    } catch {
+      await chrome.storage.local.set({ [key]: undefined });
+    }
+  }
+
+  private async saveSessionKey(key: CryptoKey | null): Promise<void> {
+    const session = chrome.storage?.session;
+    if (!session) return;
+    try {
+      if (key) {
+        const exported = await exportKeyBase64(key);
+        await session.set({ [SESSION_KEY]: exported });
+      } else {
+        await session.remove?.(SESSION_KEY);
+      }
+    } catch {
+      // Session storage may be unavailable in test environments
+    }
+  }
+
+  private async loadSessionKey(): Promise<CryptoKey | null> {
+    const session = chrome.storage?.session;
+    if (!session) return null;
+    try {
+      const res = await session.get(SESSION_KEY);
+      const raw = res?.[SESSION_KEY];
+      if (typeof raw === 'string' && raw.length > 0) {
+        return await importKeyBase64(raw);
+      }
+    } catch {
+      // Ignore malformed session key
+    }
+    return null;
+  }
+
+  private async getVaultMeta(): Promise<VaultMetadata | null> {
+    const meta = await this.get<VaultMetadata | null>(KEYS.VAULT_META, null);
+    if (!meta || !meta.enabled) return null;
+    return meta;
+  }
+
+  private async ensureUnlocked(): Promise<{ key: CryptoKey; salt: Uint8Array; iterations: number } | null> {
+    const meta = await this.getVaultMeta();
+    if (!meta) return null;
+
+    const settings = await this.getSettings();
+    const timeoutMs = (settings.autoLockMinutes ?? 15) * 60_000;
+    if (
+      timeoutMs > 0 &&
+      typeof meta.lastActivityAt === 'number' &&
+      Date.now() - meta.lastActivityAt > timeoutMs
+    ) {
+      await this.lockVault();
+      throw new Error('Vault is locked. Unlock SmartForm Saver to access saved values.');
+    }
+
+    if (!this.unlockedKey) {
+      const sessionKey = await this.loadSessionKey();
+      if (sessionKey) {
+        this.unlockedKey = sessionKey;
+      }
+    }
+
+    if (!this.unlockedKey) {
+      throw new Error('Vault is locked. Unlock SmartForm Saver to access saved values.');
+    }
+
+    this.activeSalt = fromBase64(meta.salt);
+    this.activeIterations = meta.iterations || PBKDF2_ITERATIONS;
+
+    // Refresh activity timestamp when unlocked
+    await this.set(KEYS.VAULT_META, { ...meta, lastActivityAt: Date.now() });
+
+    return {
+      key: this.unlockedKey,
+      salt: this.activeSalt,
+      iterations: this.activeIterations,
+    };
+  }
+
+  private async readValues(): Promise<SavedValue[]> {
+    const ctx = await this.ensureUnlocked();
+    const raw = await this.get<unknown>(KEYS.VALUES, []);
+
+    if (!ctx) {
+      return Array.isArray(raw) ? (raw as SavedValue[]) : [];
+    }
+
+    if (isEncryptedPayload(raw)) {
+      return decryptJson<SavedValue[]>(raw, ctx.key);
+    }
+
+    return Array.isArray(raw) ? (raw as SavedValue[]) : [];
+  }
+
+  private async writeValues(values: SavedValue[]): Promise<void> {
+    const ctx = await this.ensureUnlocked();
+    if (!ctx) {
+      await this.set(KEYS.VALUES, values);
+      return;
+    }
+
+    const encrypted = await encryptJson(values, ctx.key, ctx.salt, ctx.iterations);
+    await this.set(KEYS.VALUES, encrypted);
+  }
+
+  // ─── Vault Security ──────────────────────────────────────────────
+
+  async getVaultStatus(): Promise<VaultStatus> {
+    const meta = await this.getVaultMeta();
+    const settings = await this.getSettings();
+    const autoLockMinutes = settings.autoLockMinutes ?? 15;
+
+    if (!meta) {
+      return { lockEnabled: false, isLocked: false, autoLockMinutes };
+    }
+
+    try {
+      await this.ensureUnlocked();
+      return { lockEnabled: true, isLocked: false, autoLockMinutes };
+    } catch {
+      return { lockEnabled: true, isLocked: true, autoLockMinutes };
+    }
+  }
+
+  async enableVaultLock(passphrase: string): Promise<void> {
+    if (passphrase.length < MIN_PASSPHRASE_LENGTH) {
+      throw new Error(`Passphrase must be at least ${MIN_PASSPHRASE_LENGTH} characters.`);
+    }
+    const existingMeta = await this.getVaultMeta();
+    if (existingMeta) {
+      throw new Error('Passphrase lock is already enabled.');
+    }
+
+    const raw = await this.get<unknown>(KEYS.VALUES, []);
+    const values = Array.isArray(raw) ? (raw as SavedValue[]) : [];
+
+    const salt = createSalt();
+    const key = await deriveVaultKey(passphrase, salt, PBKDF2_ITERATIONS);
+    const encrypted = await encryptJson(values, key, salt, PBKDF2_ITERATIONS);
+
+    await this.set(KEYS.VALUES, encrypted);
+    await this.set(KEYS.VAULT_META, {
+      enabled: true,
+      salt: toBase64(salt),
+      iterations: PBKDF2_ITERATIONS,
+      lastActivityAt: Date.now(),
+    });
+
+    this.unlockedKey = key;
+    this.activeSalt = salt;
+    this.activeIterations = PBKDF2_ITERATIONS;
+    await this.saveSessionKey(key);
+    logger.info('Enabled local passphrase lock');
+  }
+
+  async unlockVault(passphrase: string): Promise<void> {
+    const meta = await this.getVaultMeta();
+    if (!meta) return;
+
+    const salt = fromBase64(meta.salt);
+    const iterations = meta.iterations || PBKDF2_ITERATIONS;
+    const key = await deriveVaultKey(passphrase, salt, iterations);
+
+    const raw = await this.get<unknown>(KEYS.VALUES, []);
+    if (isEncryptedPayload(raw)) {
+      try {
+        await decryptJson<SavedValue[]>(raw, key);
+      } catch {
+        throw new Error('Incorrect passphrase.');
+      }
+    }
+
+    this.unlockedKey = key;
+    this.activeSalt = salt;
+    this.activeIterations = iterations;
+    await this.set(KEYS.VAULT_META, { ...meta, lastActivityAt: Date.now() });
+    await this.saveSessionKey(key);
+    logger.info('Vault unlocked');
+  }
+
+  async lockVault(): Promise<void> {
+    this.unlockedKey = null;
+    this.activeSalt = null;
+    await this.saveSessionKey(null);
+    logger.info('Vault locked');
+  }
+
+  async disableVaultLock(passphrase: string): Promise<void> {
+    const meta = await this.getVaultMeta();
+    if (!meta) return;
+
+    await this.unlockVault(passphrase);
+    const values = await this.readValues();
+
+    await this.set(KEYS.VALUES, values);
+    await this.remove(KEYS.VAULT_META);
+    await this.lockVault();
+    logger.info('Disabled local passphrase lock');
+  }
+
+  async changeVaultPassphrase(currentPassphrase: string, nextPassphrase: string): Promise<void> {
+    if (nextPassphrase.length < MIN_PASSPHRASE_LENGTH) {
+      throw new Error(`Passphrase must be at least ${MIN_PASSPHRASE_LENGTH} characters.`);
+    }
+    const meta = await this.getVaultMeta();
+    if (!meta) {
+      throw new Error('Passphrase lock is not enabled.');
+    }
+
+    await this.unlockVault(currentPassphrase);
+    const values = await this.readValues();
+
+    const newSalt = createSalt();
+    const newKey = await deriveVaultKey(nextPassphrase, newSalt, PBKDF2_ITERATIONS);
+    const encrypted = await encryptJson(values, newKey, newSalt, PBKDF2_ITERATIONS);
+
+    await this.set(KEYS.VALUES, encrypted);
+    await this.set(KEYS.VAULT_META, {
+      enabled: true,
+      salt: toBase64(newSalt),
+      iterations: PBKDF2_ITERATIONS,
+      lastActivityAt: Date.now(),
+    });
+
+    this.unlockedKey = newKey;
+    this.activeSalt = newSalt;
+    this.activeIterations = PBKDF2_ITERATIONS;
+    await this.saveSessionKey(newKey);
+    logger.info('Changed vault passphrase');
   }
 
   // ─── Profiles ────────────────────────────────────────────────────
@@ -172,7 +435,7 @@ class ChromeStorageService implements StorageService {
       return v;
     });
     if (valuesChanged) {
-      await this.set(KEYS.VALUES, migratedValues);
+      await this.writeValues(migratedValues);
     }
 
     const settings = await this.getSettings();
@@ -195,7 +458,7 @@ class ChromeStorageService implements StorageService {
   // ─── Saved Values ───────────────────────────────────────────────
 
   async getAllValues(): Promise<SavedValue[]> {
-    const values = await this.get<SavedValue[]>(KEYS.VALUES, []);
+    const values = await this.readValues();
     if (values.length === 0) return values;
 
     let migrated = false;
@@ -209,7 +472,7 @@ class ChromeStorageService implements StorageService {
 
     if (migrated) {
       await this.getProfiles();
-      await this.set(KEYS.VALUES, normalized);
+      await this.writeValues(normalized);
       logger.info('Migrated legacy saved values to default profile');
     }
 
@@ -249,7 +512,7 @@ class ChromeStorageService implements StorageService {
       profileId: activeProfileId,
     };
     all.push(entry);
-    await this.set(KEYS.VALUES, all);
+    await this.writeValues(all);
     logger.info(`Saved value for field: ${entry.field}`);
   }
 
@@ -261,7 +524,7 @@ class ChromeStorageService implements StorageService {
       return;
     }
     all[index] = { ...all[index], ...updates, updatedAt: Date.now() };
-    await this.set(KEYS.VALUES, all);
+    await this.writeValues(all);
     logger.info(`Updated value for field: ${all[index].field}`);
   }
 
@@ -272,7 +535,7 @@ class ChromeStorageService implements StorageService {
       logger.warn(`Value not found for deletion: ${id}`);
       return;
     }
-    await this.set(KEYS.VALUES, filtered);
+    await this.writeValues(filtered);
     logger.info('Deleted saved value');
   }
 
@@ -486,7 +749,7 @@ class ChromeStorageService implements StorageService {
       imported++;
     }
 
-    await this.set(KEYS.VALUES, existing);
+    await this.writeValues(existing);
 
     if (mergeStrategy === 'replace') {
       const nextActive =
@@ -524,6 +787,9 @@ class ChromeStorageService implements StorageService {
   // ─── Maintenance ─────────────────────────────────────────────────
 
   async clearAll(): Promise<void> {
+    this.unlockedKey = null;
+    this.activeSalt = null;
+    await this.saveSessionKey(null);
     await chrome.storage.local.clear();
     logger.info('All data cleared');
   }
