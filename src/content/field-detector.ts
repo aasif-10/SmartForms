@@ -118,6 +118,7 @@ export function querySelectorAllDeep(root: ParentNode, selector: string): HTMLEl
  */
 export function detectFields(root: ParentNode = document): HTMLElement[] {
   const elements = querySelectorAllDeep(root, FIELD_SELECTORS);
+  const controlledListboxIds = getControlledListboxIds(elements);
   const fields: HTMLElement[] = [];
 
   for (const el of elements) {
