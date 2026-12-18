@@ -160,6 +160,8 @@ export interface ExtensionSettings {
   logLevel: 'debug' | 'info' | 'warn' | 'error' | 'none';
   /** Currently active profile ID for autofill and saving. */
   activeProfileId: string;
+  /** Auto-lock timeout in minutes when passphrase lock is enabled (0 = disabled). */
+  autoLockMinutes: number;
 }
 
 export const DEFAULT_SETTINGS: ExtensionSettings = {
@@ -172,7 +174,16 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   enableAIClassification: false,
   logLevel: 'warn',
   activeProfileId: DEFAULT_PROFILE_ID,
+  autoLockMinutes: 15,
 };
+
+// ─── Vault Security ────────────────────────────────────────────────────
+
+export interface VaultStatus {
+  lockEnabled: boolean;
+  isLocked: boolean;
+  autoLockMinutes: number;
+}
 
 // ─── Import / Export ───────────────────────────────────────────────────
 
@@ -214,6 +225,12 @@ export type MessageType =
   | 'EXPORT_DATA'
   | 'IMPORT_DATA'
   | 'CLEAR_ALL_DATA'
+  | 'GET_VAULT_STATUS'
+  | 'ENABLE_VAULT_LOCK'
+  | 'DISABLE_VAULT_LOCK'
+  | 'CHANGE_VAULT_PASSPHRASE'
+  | 'UNLOCK_VAULT'
+  | 'LOCK_VAULT'
   | 'CLASSIFY_FIELD'
   | 'GET_SUGGESTIONS'
   | 'FILL_FORM';

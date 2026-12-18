@@ -309,3 +309,10 @@ body {
 .sf-profile-edit-row { min-width: 220px; }
 .sf-value-profile-badge { font-size: 10px; font-weight: 600; color: var(--sf-accent); background: rgba(6, 182, 212, 0.12); padding: 1px 6px; border-radius: 100px; }
 .sf-edit-profile-select { margin-bottom: 6px; }
+
+/* Vault Lock */
+.sf-security-vault { max-width: 560px; }
+.sf-vault-lock-screen { max-width: 420px; padding: 28px; background: var(--sf-bg-secondary); border: 1px solid var(--sf-border); border-radius: var(--sf-radius); }
+.sf-vault-lock-icon { width: 48px; height: 48px; border-radius: 12px; background: var(--sf-bg-primary); border: 1px solid var(--sf-border); display: flex; align-items: center; justify-content: center; margin-bottom: 14px; color: var(--sf-accent); }
+.sf-vault-lock-title { font-size: 18px; font-weight: 600; margin-bottom: 6px; }
+.sf-vault-lock-subtitle { font-size: 13px; color: var(--sf-text-secondary); margin-bottom: 18px; }

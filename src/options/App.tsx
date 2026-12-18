@@ -2,16 +2,19 @@ import React, { useState } from 'react';
 import { DEFAULT_PROFILE_ID } from '../shared/types';
 import { CustomMappings } from './CustomMappings';
 import { ProfilesManager } from './ProfilesManager';
+import { SecurityVault } from './SecurityVault';
 import { useSettings } from '../popup/hooks/useSettings';
 import { useStorage } from '../popup/hooks/useStorage';
 import { useProfiles } from '../popup/hooks/useProfiles';
+import { useVault } from '../popup/hooks/useVault';
 import { SettingsPanel } from '../popup/components/SettingsPanel';
 import { ImportExport } from '../popup/components/ImportExport';
 import { SavedValuesList } from '../popup/components/SavedValuesList';
 import { AddValueForm } from '../popup/components/AddValueForm';
 import { SearchBar } from '../popup/components/SearchBar';
+import { VaultLockScreen } from '../popup/components/VaultLockScreen';
 
-type Section = 'saved' | 'add' | 'settings' | 'data' | 'mappings' | 'profiles';
+type Section = 'saved' | 'add' | 'settings' | 'data' | 'mappings' | 'profiles' | 'security';
 
 export const App: React.FC = () => {
   const [section, setSection] = useState<Section>('settings');
@@ -20,6 +23,9 @@ export const App: React.FC = () => {
   const { settings, updateSettings, setActiveProfile, refreshSettings } = useSettings();
   const storage = useStorage();
   const profilesState = useProfiles();
+  const vault = useVault();
+
+  const isVaultLocked = vault.status.lockEnabled && vault.status.isLocked;
 
   const activeProfileId = settings.activeProfileId || DEFAULT_PROFILE_ID;
   const filteredValues = profileFilter === 'all'
@@ -40,7 +46,24 @@ export const App: React.FC = () => {
   const handleClearAll = async () => {
     const ok = await storage.clearAll();
     if (ok) {
-      await Promise.all([profilesState.refreshProfiles(), refreshSettings()]);
+      await Promise.all([profilesState.refreshProfiles(), refreshSettings(), vault.refreshStatus()]);
+    }
+    return ok;
+  };
+
+  const handleUnlock = async (passphrase: string) => {
+    const ok = await vault.unlock(passphrase);
+    if (ok) {
+      storage.setError(null);
+      await Promise.all([storage.refresh(), profilesState.refreshProfiles(), refreshSettings()]);
+    }
+    return ok;
+  };
+
+  const handleUpdateAutoLock = async (minutes: number) => {
+    const ok = await updateSettings({ autoLockMinutes: minutes });
+    if (ok) {
+      await vault.refreshStatus();
     }
     return ok;
   };
@@ -96,10 +119,24 @@ export const App: React.FC = () => {
           >
             👤 Profiles
           </button>
+          <button
+            className={`sf-sidebar-item ${section === 'security' ? 'active' : ''}`}
+            onClick={() => setSection('security')}
+          >
+            🔒 Security
+          </button>
         </nav>
 
         <main className="sf-options-main">
-          {storage.error && (
+          {isVaultLocked ? (
+            <VaultLockScreen
+              error={vault.error}
+              onUnlock={handleUnlock}
+              onClearError={() => vault.setError(null)}
+            />
+          ) : (
+            <>
+              {storage.error && (
             <div className="sf-error-banner" role="alert">
               <span>{storage.error}</span>
               <button onClick={() => storage.setError(null)}>✕</button>
@@ -194,6 +231,20 @@ export const App: React.FC = () => {
               onSetActiveProfile={setActiveProfile}
               onValuesChanged={storage.refresh}
             />
+          )}
+          {section === 'security' && (
+            <SecurityVault
+              status={vault.status}
+              error={vault.error}
+              onClearError={() => vault.setError(null)}
+              onEnableLock={vault.enableLock}
+              onDisableLock={vault.disableLock}
+              onChangePassphrase={vault.changePassphrase}
+              onLockNow={vault.lock}
+              onUpdateAutoLock={handleUpdateAutoLock}
+            />
+          )}
+            </>
           )}
         </main>
       </div>
