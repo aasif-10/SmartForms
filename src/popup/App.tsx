@@ -3,11 +3,13 @@ import { DEFAULT_PROFILE_ID } from '../shared/types';
 import { useStorage } from './hooks/useStorage';
 import { useSettings } from './hooks/useSettings';
 import { useProfiles } from './hooks/useProfiles';
+import { useVault } from './hooks/useVault';
 import { SearchBar } from './components/SearchBar';
 import { SavedValuesList } from './components/SavedValuesList';
 import { AddValueForm } from './components/AddValueForm';
 import { SettingsPanel } from './components/SettingsPanel';
 import { ImportExport } from './components/ImportExport';
+import { VaultLockScreen } from './components/VaultLockScreen';
 import {
   LogoIcon,
   SavedIcon,
@@ -25,8 +27,11 @@ export const App: React.FC = () => {
   const storage = useStorage();
   const { settings, updateSettings, setActiveProfile, refreshSettings } = useSettings();
   const { profiles, refreshProfiles } = useProfiles();
+  const vault = useVault();
   const [isFilling, setIsFilling] = useState(false);
   const [fillMessage, setFillMessage] = useState('');
+
+  const isVaultLocked = vault.status.lockEnabled && vault.status.isLocked;
 
   const activeProfileId = settings.activeProfileId || DEFAULT_PROFILE_ID;
   const activeProfileName =
@@ -101,7 +106,16 @@ export const App: React.FC = () => {
   const handleClearAll = async () => {
     const ok = await storage.clearAll();
     if (ok) {
-      await Promise.all([refreshProfiles(), refreshSettings()]);
+      await Promise.all([refreshProfiles(), refreshSettings(), vault.refreshStatus()]);
+    }
+    return ok;
+  };
+
+  const handleUnlock = async (passphrase: string) => {
+    const ok = await vault.unlock(passphrase);
+    if (ok) {
+      storage.setError(null);
+      await Promise.all([storage.refresh(), refreshProfiles(), refreshSettings()]);
     }
     return ok;
   };
@@ -117,6 +131,17 @@ export const App: React.FC = () => {
           <h1 className="sf-logo-text">SmartForm Saver</h1>
         </div>
         <div className="sf-header-status">
+          {vault.status.lockEnabled && !vault.status.isLocked && (
+            <button
+              type="button"
+              className="sf-btn sf-btn-secondary sf-btn-small sf-lock-btn"
+              onClick={() => void vault.lock()}
+              aria-label="Lock vault"
+            >
+              <LockIcon size={12} />
+              <span>Lock</span>
+            </button>
+          )}
           {settings.enabled ? (
             <span className="sf-status-active">
               <span className="sf-status-dot">•</span> Autofill on
@@ -129,30 +154,40 @@ export const App: React.FC = () => {
         </div>
       </header>
 
-      {/* Active Profile Bar */}
-      {profiles.length > 0 && (
-        <div className="sf-profile-bar">
-          <label className="sf-profile-bar-label" htmlFor="sf-popup-profile-select">
-            Profile
-          </label>
-          <select
-            id="sf-popup-profile-select"
-            className="sf-profile-select"
-            value={activeProfileId}
-            onChange={(e) => void handleProfileChange(e.target.value)}
-            aria-label="Active profile"
-          >
-            {profiles.map((profile) => (
-              <option key={profile.id} value={profile.id}>
-                {profile.name}
-              </option>
-            ))}
-          </select>
-        </div>
-      )}
+      {isVaultLocked ? (
+        <main className="sf-popup-content">
+          <VaultLockScreen
+            error={vault.error}
+            onUnlock={handleUnlock}
+            onClearError={() => vault.setError(null)}
+          />
+        </main>
+      ) : (
+        <>
+          {/* Active Profile Bar */}
+          {profiles.length > 0 && (
+            <div className="sf-profile-bar">
+              <label className="sf-profile-bar-label" htmlFor="sf-popup-profile-select">
+                Profile
+              </label>
+              <select
+                id="sf-popup-profile-select"
+                className="sf-profile-select"
+                value={activeProfileId}
+                onChange={(e) => void handleProfileChange(e.target.value)}
+                aria-label="Active profile"
+              >
+                {profiles.map((profile) => (
+                  <option key={profile.id} value={profile.id}>
+                    {profile.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
-      {/* Navigation */}
-      <nav className="sf-popup-nav" role="tablist" aria-label="Main navigation">
+          {/* Navigation */}
+          <nav className="sf-popup-nav" role="tablist" aria-label="Main navigation">
         <button
           className={`sf-nav-tab ${activeTab === 'saved' ? 'active' : ''}`}
           onClick={() => setActiveTab('saved')}
@@ -275,6 +310,8 @@ export const App: React.FC = () => {
           </>
         )}
       </main>
+        </>
+      )}
 
       {/* Footer */}
       <footer className="sf-popup-footer">
